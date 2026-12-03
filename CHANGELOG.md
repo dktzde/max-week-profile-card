@@ -7,6 +7,7 @@
 - Enter applies the value and leaves the field.
 - A ✕ in the table deletes only with a click or tap that started on it – the tap that ends editing a field no longer deletes the row (on phones it could land on the ✕ of the edited row). Tab skips the ✕ buttons.
 - An empty temperature field keeps the old value instead of setting the lowest temperature.
+- A typed value is discarded if another card of the group switches the shown day while the field still has the focus (it no longer lands in the new day).
 
 ## 0.11.1
 <sub>2026-11-11</sub>
