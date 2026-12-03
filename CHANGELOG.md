@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.11.2
+<sub>2026-12-03</sub>
+
+- Phones: editing a field in the table no longer closes the keyboard or loses the field. The table stays in place when the card redraws, so Tab/Next goes to the next field and a redraw while typing no longer applies the half-typed value.
+- Enter applies the value and leaves the field.
+- A ✕ in the table deletes only with a click or tap that started on it – the tap that ends editing a field no longer deletes the row (on phones it could land on the ✕ of the edited row). Tab skips the ✕ buttons.
+- An empty temperature field keeps the old value instead of setting the lowest temperature.
+
 ## 0.11.1
 <sub>2026-11-11</sub>
 
