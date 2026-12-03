@@ -1429,9 +1429,9 @@ class MaxWeekProfileCard extends HTMLElement {
       start = s.e;
       return r;
     });
-    // same structure as shown (rows, fields, ✕, limits, language): update the values in place, so the field being
+    // same day, curve and structure as shown (rows, fields, ✕, limits, language): update the values in place, so the field being
     // edited keeps the focus. The focused field is only overwritten by the value it has just committed.
-    const key = JSON.stringify([rows.map((r) => [r.last, r.lock, r.del]), min, max, this._config.temp_step, this._config.step_minutes, this._lang]);
+    const key = JSON.stringify([this._mode, this._day, rows.map((r) => [r.last, r.lock, r.del]), min, max, this._config.temp_step, this._config.step_minutes, this._lang]);
     if (tb._key === key) {
       const act = this.shadowRoot.activeElement;
       rows.forEach((r, i) => {
@@ -1449,8 +1449,8 @@ class MaxWeekProfileCard extends HTMLElement {
     rows.forEach((r, i) => {
       h += `<tr class="${r.cls}">
         <td>${r.from}</td>
-        <td>${r.last ? "24:00" : `<input type="time" step="${this._config.step_minutes * 60}" data-i="${i}" data-f="e" value="${r.e}">`}</td>
-        <td><input type="number" step="${this._config.temp_step}" min="${min}" max="${max}" data-i="${i}" data-f="t" value="${r.t}"${r.lock ? ` disabled title="${t.midAuto}"` : ""}></td>
+        <td>${r.last ? "24:00" : `<input type="time" step="${this._config.step_minutes * 60}" data-i="${i}" data-f="e" data-d="${this._day}" data-m="${this._mode}" value="${r.e}">`}</td>
+        <td><input type="number" step="${this._config.temp_step}" min="${min}" max="${max}" data-i="${i}" data-f="t" data-d="${this._day}" data-m="${this._mode}" value="${r.t}"${r.lock ? ` disabled title="${t.midAuto}"` : ""}></td>
         <td>${r.del ? `<button data-del="${i}" tabindex="-1" title="${t.delSection}">✕</button>` : ""}</td></tr>`;
     });
     h += `<tr><td colspan="4"><button data-add="1">${t.addSection}</button></td></tr>`;
@@ -1494,6 +1494,8 @@ class MaxWeekProfileCard extends HTMLElement {
   }
 
   _fieldChange(inp) {
+    // a field of another day or curve (shown day changed while it kept the focus): discard the stale edit
+    if (inp.dataset.d !== this._day || inp.dataset.m !== this._mode) return;
     this._editAt = performance.now();
     // the committed field shows the value that was applied (rounded, limited, or the old one if invalid)
     this._commitEl = inp;
