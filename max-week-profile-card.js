@@ -1451,13 +1451,28 @@ class MaxWeekProfileCard extends HTMLElement {
         <td>${r.from}</td>
         <td>${r.last ? "24:00" : `<input type="time" step="${this._config.step_minutes * 60}" data-i="${i}" data-f="e" value="${r.e}">`}</td>
         <td><input type="number" step="${this._config.temp_step}" min="${min}" max="${max}" data-i="${i}" data-f="t" value="${r.t}"${r.lock ? ` disabled title="${t.midAuto}"` : ""}></td>
-        <td>${r.del ? `<button data-del="${i}" title="${t.delSection}">✕</button>` : ""}</td></tr>`;
+        <td>${r.del ? `<button data-del="${i}" tabindex="-1" title="${t.delSection}">✕</button>` : ""}</td></tr>`;
     });
     h += `<tr><td colspan="4"><button data-add="1">${t.addSection}</button></td></tr>`;
     tb.innerHTML = h;
     tb._key = key;
-    tb.querySelectorAll("input").forEach((inp) => inp.addEventListener("change", () => this._fieldChange(inp)));
-    tb.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => this._delete(Number(b.dataset.del))));
+    tb.querySelectorAll("input").forEach((inp) => {
+      inp.addEventListener("change", () => this._fieldChange(inp));
+      // Enter = done: apply the value and close the field (on phones also the keyboard)
+      inp.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); inp.blur(); } });
+    });
+    // ✕ deletes only with a click/tap that started on this button – never with the tap that ends editing a field
+    // (on phones that tap committed the value and then landed on the ✕ of the same row)
+    tb.querySelectorAll("[data-del]").forEach((b) => {
+      b.addEventListener("pointerdown", () => { this._delDown = { b, at: performance.now() }; });
+      b.addEventListener("click", (ev) => {
+        const d = this._delDown;
+        this._delDown = null;
+        if (!b.isConnected) return;
+        if (ev.detail !== 0 && (!d || d.b !== b || this._editAt >= d.at)) return;
+        this._delete(Number(b.dataset.del));
+      });
+    });
     tb.querySelector("[data-add]").addEventListener("click", () => this._addLongest());
   }
 
@@ -1479,6 +1494,7 @@ class MaxWeekProfileCard extends HTMLElement {
   }
 
   _fieldChange(inp) {
+    this._editAt = performance.now();
     // the committed field shows the value that was applied (rounded, limited, or the old one if invalid)
     this._commitEl = inp;
     try {
