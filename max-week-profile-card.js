@@ -1502,7 +1502,9 @@ class MaxWeekProfileCard extends HTMLElement {
       const i = Number(inp.dataset.i);
       const { min, max } = this._limits();
       if (inp.dataset.f === "t") {
-        let t = Math.round(Number(String(inp.value).replace(",", ".")) / this._config.temp_step) * this._config.temp_step;
+        // an empty field (also what the browser reports for input it cannot read) keeps the old value
+        const raw = String(inp.value).trim().replace(",", ".");
+        let t = raw === "" ? NaN : Math.round(Number(raw) / this._config.temp_step) * this._config.temp_step;
         if (!Number.isFinite(t)) return this._render();
         day[i].t = Math.min(max, Math.max(min, t));
       } else {
