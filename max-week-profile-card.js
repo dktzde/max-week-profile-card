@@ -1269,9 +1269,14 @@ class MaxWeekProfileCard extends HTMLElement {
     const syncDiff = this._mode === "dev" ? this._syncDiff() : {};
     const syncInfo = this._syncEntities().length
       ? `<div class="sync">${t.syncInfo(1 + this._syncEntities().length, [this._config.entity, ...this._syncEntities()].map((e) => this._shortName(e)).join(", "))}${Object.keys(syncDiff).length ? t.syncDiff(Object.entries(syncDiff).map(([e, ds]) => `${this._shortName(e)} ${ds.map((d) => dayS(d)).join(" ")}`).join(", ")) : ""}</div>` : "";
-    this.shadowRoot.innerHTML = `
-      <style>${CSS}</style>
-      <ha-card>
+    // the table of sections stays in place across redraws: replacing it would take the focus from the field being
+    // edited (on phones the keyboard closes, Tab/Next cannot reach the next field and the layout jumps)
+    if (!this.shadowRoot.querySelector("ha-card > table.rows")) {
+      this.shadowRoot.innerHTML = `<style>${CSS}</style><ha-card><div class="main"></div><table class="rows"></table><div class="dlgw"></div></ha-card>`;
+    }
+    this.shadowRoot.querySelector("table.rows").hidden = !!(ro || !this._prog);
+    this.shadowRoot.querySelector(".dlgw").innerHTML = dlg;
+    this.shadowRoot.querySelector(".main").innerHTML = `
         <div class="head">
           <span class="title">${esc(title)}</span>
           ${this._config.duty_cycle || (ro && this._config.temperature_sensor) ? `<span class="live">${this._liveLast = this._liveHtml()}</span>` : ""}
@@ -1296,10 +1301,7 @@ class MaxWeekProfileCard extends HTMLElement {
           ${syncInfo}
           ${this._midDiffHtml()}
           ${this._ackHtml()}
-          ${this._hintsHtml()}
-          <table class="rows"></table>`}
-        ${dlg}
-      </ha-card>`;
+          ${this._hintsHtml()}`}`;
     this.shadowRoot.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => this._setDay(b.dataset.day)));
     this.shadowRoot.querySelectorAll(".gtab").forEach((b) => b.addEventListener("click", () => this._setGroup(b.dataset.grp)));
     const pickEl = this.shadowRoot.querySelector(".dlg-pick");
@@ -1420,18 +1422,40 @@ class MaxWeekProfileCard extends HTMLElement {
     const t = T();
     const day = this._prog[this._day] || [];
     const { min, max } = this._limits();
-    let start = 0, h = `<tr><th>${t.from}</th><th>${t.to}</th><th>°C</th><th></th></tr>`;
-    day.forEach((s, i) => {
-      const last = i === day.length - 1;
-      h += `<tr class="${this._forbidden(s.t) ? "bad" : ""}${i === this._sel ? " sel" : ""}">
-        <td>${toHHMM(start)}</td>
-        <td>${last ? "24:00" : `<input type="time" step="${this._config.step_minutes * 60}" data-i="${i}" data-f="e" value="${toHHMM(s.e)}">`}</td>
-        <td><input type="number" step="${this._config.temp_step}" min="${min}" max="${max}" data-i="${i}" data-f="t" value="${s.t}"${this._link() && i === 0 && day.length > 1 ? ` disabled title="${t.midAuto}"` : ""}></td>
-        <td>${day.length > 1 && this._deletable(i, day) ? `<button data-del="${i}" title="${t.delSection}">✕</button>` : ""}</td></tr>`;
+    let start = 0;
+    const rows = day.map((s, i) => {
+      const r = { cls: `${this._forbidden(s.t) ? "bad" : ""}${i === this._sel ? " sel" : ""}`, from: toHHMM(start), e: toHHMM(s.e), t: String(s.t),
+        last: i === day.length - 1, lock: this._link() && i === 0 && day.length > 1, del: day.length > 1 && this._deletable(i, day) };
       start = s.e;
+      return r;
+    });
+    // same structure as shown (rows, fields, ✕, limits, language): update the values in place, so the field being
+    // edited keeps the focus. The focused field is only overwritten by the value it has just committed.
+    const key = JSON.stringify([rows.map((r) => [r.last, r.lock, r.del]), min, max, this._config.temp_step, this._config.step_minutes, this._lang]);
+    if (tb._key === key) {
+      const act = this.shadowRoot.activeElement;
+      rows.forEach((r, i) => {
+        const tr = tb.rows[i + 1];
+        tr.className = r.cls;
+        tr.cells[0].textContent = r.from;
+        for (const [f, v] of [["e", r.e], ["t", r.t]]) {
+          const inp = tr.querySelector(`[data-f="${f}"]`);
+          if (inp && inp.value !== v && (inp !== act || inp === this._commitEl)) inp.value = v;
+        }
+      });
+      return;
+    }
+    let h = `<tr><th>${t.from}</th><th>${t.to}</th><th>°C</th><th></th></tr>`;
+    rows.forEach((r, i) => {
+      h += `<tr class="${r.cls}">
+        <td>${r.from}</td>
+        <td>${r.last ? "24:00" : `<input type="time" step="${this._config.step_minutes * 60}" data-i="${i}" data-f="e" value="${r.e}">`}</td>
+        <td><input type="number" step="${this._config.temp_step}" min="${min}" max="${max}" data-i="${i}" data-f="t" value="${r.t}"${r.lock ? ` disabled title="${t.midAuto}"` : ""}></td>
+        <td>${r.del ? `<button data-del="${i}" title="${t.delSection}">✕</button>` : ""}</td></tr>`;
     });
     h += `<tr><td colspan="4"><button data-add="1">${t.addSection}</button></td></tr>`;
     tb.innerHTML = h;
+    tb._key = key;
     tb.querySelectorAll("input").forEach((inp) => inp.addEventListener("change", () => this._fieldChange(inp)));
     tb.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => this._delete(Number(b.dataset.del))));
     tb.querySelector("[data-add]").addEventListener("click", () => this._addLongest());
@@ -1455,21 +1479,27 @@ class MaxWeekProfileCard extends HTMLElement {
   }
 
   _fieldChange(inp) {
-    const day = this._prog[this._day];
-    const i = Number(inp.dataset.i);
-    const { min, max } = this._limits();
-    if (inp.dataset.f === "t") {
-      let t = Math.round(Number(String(inp.value).replace(",", ".")) / this._config.temp_step) * this._config.temp_step;
-      if (!Number.isFinite(t)) return this._render();
-      day[i].t = Math.min(max, Math.max(min, t));
-    } else {
-      const st = this._config.step_minutes;
-      let m = Math.round(toMin(inp.value) / st) * st;
-      const lo = i > 0 ? day[i - 1].e + st : st, hi = day[i + 1].e - st;
-      if (!Number.isFinite(m)) return this._render();
-      day[i].e = Math.min(hi, Math.max(lo, m));
+    // the committed field shows the value that was applied (rounded, limited, or the old one if invalid)
+    this._commitEl = inp;
+    try {
+      const day = this._prog[this._day];
+      const i = Number(inp.dataset.i);
+      const { min, max } = this._limits();
+      if (inp.dataset.f === "t") {
+        let t = Math.round(Number(String(inp.value).replace(",", ".")) / this._config.temp_step) * this._config.temp_step;
+        if (!Number.isFinite(t)) return this._render();
+        day[i].t = Math.min(max, Math.max(min, t));
+      } else {
+        const st = this._config.step_minutes;
+        let m = Math.round(toMin(inp.value) / st) * st;
+        const lo = i > 0 ? day[i - 1].e + st : st, hi = day[i + 1].e - st;
+        if (!Number.isFinite(m)) return this._render();
+        day[i].e = Math.min(hi, Math.max(lo, m));
+      }
+      this._changed();
+    } finally {
+      this._commitEl = null;
     }
-    this._changed();
   }
 
   // link_midnight: the first and the last section belong together (the night) and are not deleted on their own
