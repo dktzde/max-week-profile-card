@@ -2,6 +2,8 @@
 
 [Deutsch](README.de.md)
 
+This card is used every day in my own home. If you like it, please give the repository a star ⭐ – and report problems or ideas as an [issue](https://github.com/dktzde/max-week-profile-card/issues).
+
 A Lovelace card to edit the weekly heating programme of eQ-3 MAX! radiator thermostats as a curve. Drag a step up or down to change the temperature, drag an edge sideways to change the time (5-minute and 0.5 °C steps). Edit Mon–Fri, Sat–Sun or all days at once. Only changed days are sent, which keeps the radio within its duty cycle. After sending, the card shows per day whether the thermostat confirmed it.
 
 ![Screenshot of the card (German texts): week programme Mon–Fri as a curve, with the wish curve, the actual temperature and the fields below](https://raw.githubusercontent.com/dktzde/max-week-profile-card/main/images/screenshot.jpg)

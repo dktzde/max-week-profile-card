@@ -2,6 +2,8 @@
 
 [English](README.md)
 
+Diese Karte ist bei mir zu Hause täglich im Einsatz. Wenn sie dir gefällt, freue ich mich über einen Stern ⭐ – Probleme und Ideen gerne als [Issue](https://github.com/dktzde/max-week-profile-card/issues).
+
 Eine Lovelace-Karte, mit der du das Wochenprogramm von eQ-3-MAX!-Heizkörperthermostaten als Kurve bearbeitest. Stufe nach oben/unten ziehen = Temperatur, Kante zur Seite ziehen = Uhrzeit (5-Minuten- und 0,5-°C-Raster). Mo–Fr, Sa–So oder alle Tage auf einmal bearbeiten. Gesendet werden nur geänderte Tage – so bleibt der Funk im Duty Cycle. Nach dem Senden zeigt die Karte je Tag, ob das Thermostat bestätigt hat.
 
 ![Screenshot der Karte: Wochenprogramm Mo–Fr als Kurve, mit Wunschkurve, Ist-Temperatur und den Feldern darunter](https://raw.githubusercontent.com/dktzde/max-week-profile-card/main/images/screenshot.jpg)
