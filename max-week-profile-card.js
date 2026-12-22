@@ -90,6 +90,7 @@ const I18N = {
     empty: "No week programme (attribute programme missing)",
     startInfo: "max2mqtt does not know a week programme of this thermostat yet (normal after pairing; MAX! thermostats cannot be asked for it).",
     startBtn: (temp) => `Create a start programme (${temp} °C all week)`,
+    startNone: "No allowed temperature for a start programme – check the options forbidden, min_temp and max_temp.",
     startReady: "Draft – edit it, then send it. Nothing has been sent yet.",
     help: "Click a step: select it, ✕ deletes it · Double-click: new section · Drag: step = °C, edge = time",
     valve: "Actual + valve",
@@ -187,6 +188,7 @@ const I18N = {
     empty: "Kein Wochenprogramm (Attribut programme fehlt)",
     startInfo: "max2mqtt kennt noch kein Wochenprogramm dieses Thermostats (nach dem Anlernen normal; MAX!-Thermostate lassen sich nicht danach fragen).",
     startBtn: (temp) => `Startprogramm anlegen (${temp} °C, ganze Woche)`,
+    startNone: "Keine erlaubte Temperatur für ein Startprogramm – Optionen forbidden, min_temp und max_temp prüfen.",
     startReady: "Entwurf – bearbeiten, dann senden. Noch nichts gesendet.",
     help: "Einfachklick auf eine Stufe: auswählen, ✕ löscht sie · Doppelklick: neuer Abschnitt · Ziehen: Stufe = °C, Kante = Uhrzeit",
     valve: "Ist + Ventil",
@@ -966,6 +968,7 @@ class MaxWeekProfileCard extends HTMLElement {
       const rk = JSON.stringify(r ? r.attributes.programme : null);
       if (rk !== this._refKey) { this._refKey = rk; this._ref = parseProgramme(r ? r.attributes.programme : null); changed = true; }
     }
+    if (this._startKey() !== this._startShown) changed = true;
     if ((!this._built || changed) && !this._dragging) this._render();
     else this._live();
   }
@@ -1034,29 +1037,36 @@ class MaxWeekProfileCard extends HTMLElement {
     const st = this._hass && this._hass.states[this._config.entity];
     return !this._config.readonly && !this._st.dev.prog && !!(st && st.attributes.device_rf_address);
   }
-  // eco temperature of the thermostat, otherwise 17 °C; within the limits and not blocked
+  // closest allowed temperature (temp_step, limits, not blocked) to the eco temperature, otherwise to 17 °C; none → null
   _startTemp() {
     const st = this._hass.states[this._config.entity], { min, max } = this._limits();
-    const eco = Number(st.attributes.eco_temp);
-    const want = Math.min(max, Math.max(min, Math.round((eco > 0 ? eco : 17) * 2) / 2));
-    for (let k = 0; k <= 60; k++) {
-      for (const v of [want + k / 2, want - k / 2]) if (v >= min && v <= max && !this._forbidden(v)) return v;
+    const eco = Number(st.attributes.eco_temp), want = eco > 0 ? eco : 17;
+    const ts = Number(this._config.temp_step) > 0 ? Number(this._config.temp_step) : 0.5;
+    let best = null;
+    for (let i = Math.ceil(min / ts - 1e-9); i * ts <= max + 1e-9; i++) {
+      const v = Math.round(i * ts * 100) / 100;
+      if (!this._forbidden(v) && (best === null || Math.abs(v - want) <= Math.abs(best - want))) best = v;
     }
-    return want;
+    return best;
   }
+  // what the empty panel shows; if it changes (e.g. the RF address arrives later), the card must be redrawn
+  _startKey() { return this._canStart() ? `start ${this._startTemp()}` : ""; }
   // flat draft for all days; the device state stays "unknown" (empty), so every day counts as changed and is sent
   _createStart() {
-    if (!this._canStart()) return;
-    const temp = this._startTemp();
+    const temp = this._canStart() ? this._startTemp() : null;
+    if (temp === null) return;
     const flat = () => Object.fromEntries(DAYS.map((d) => [d, [{ t: temp, e: 1440 }]]));
     this._st.dev.prog = flat(); this._st.dev.orig = {};
     if (!this._st.wun.prog) { this._st.wun.prog = flat(); this._st.wun.orig = flat(); }
-    this._mode = "dev"; this._sel = null; this._grp = "auto";
+    this._mode = "dev"; this._sel = null;
+    // keep the chosen group, otherwise the group of the day shown (all days are equal)
+    if (!GROUPS[this._grp] || !GROUPS[this._grp].includes(this._day)) this._grp = GROUPS.wd.includes(this._day) ? "wd" : "we";
     this._say(T().startReady);
-    this._render();
+    this._broadcast(); this._render();
   }
   // discard: back to the device state; without one the draft disappears
   _discard() {
+    if (this._busy) return;   // _send still reads the programme for the next thermostat
     if (this._mode === "dev" && !Object.keys(this._orig || {}).length) {
       this._st.dev.prog = this._st.dev.orig = null;
       if (!this._wunSaved) this._st.wun.prog = this._st.wun.orig = null;
@@ -1285,6 +1295,7 @@ class MaxWeekProfileCard extends HTMLElement {
   _render() {
     if (!this._config) return;
     this._built = true;
+    this._startShown = this._startKey();
     const t = T();
     const ro = this._config.readonly;
     const dirty = this._dirtyDays();
@@ -1296,7 +1307,7 @@ class MaxWeekProfileCard extends HTMLElement {
       this._grp = ro || this._uniform(g) ? g : null;
     }
     // group no longer uniform (new device state, discard) → single day
-    if (this._grp && this._grp !== "auto" && !ro && !this._dlg && !this._uniform(this._grp)) this._grp = null;
+    if (this._prog && this._grp && this._grp !== "auto" && !ro && !this._dlg && !this._uniform(this._grp)) this._grp = null;
     const grp = this._grp === "auto" ? null : this._grp;
     const inGrp = (d) => grp && GROUPS[grp].includes(d);
     const gtabs = Object.keys(GROUPS).map((g) => `<button class="gtab${grp === g ? " on" : ""}${GROUPS[g].some((d) => dirty.includes(d)) ? " dirty" : ""}" data-grp="${g}">${grpN(g)}</button>`).join("");
@@ -1328,7 +1339,8 @@ class MaxWeekProfileCard extends HTMLElement {
         </div>
         ${this._prog ? `<div class="chart"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet"></svg></div>`
           : this._canStart()
-            ? `<div class="empty">${t.startInfo}<br><button class="primary" data-act="start">${t.startBtn(fmtT(this._startTemp()))}</button></div>`
+            ? `<div class="empty">${t.startInfo}<br>${this._startTemp() === null ? t.startNone
+              : `<button class="primary" data-act="start">${t.startBtn(fmtT(this._startTemp()))}</button>`}</div>`
             : `<div class="empty">${t.empty}</div>`}
         ${ro || !this._prog ? "" : `
           <div class="hint">${t.help}${this._link() ? t.midHelp : ""}</div>
@@ -1336,7 +1348,7 @@ class MaxWeekProfileCard extends HTMLElement {
             <span class="copy">${this._histAvailable() ? `<button class="vtog${this._vOn ? " on" : ""}" data-act="valve" title="${t.valveTitle}">${t.valve}</button> ` : ""}${grp ? t.appliesTo(grpLong(grp)) : t.only(dayS(this._day))}</span>
             <span class="send">
               ${this._wishOn() ? `<button data-act="calc" ${this._busy ? "disabled" : ""} title="${t.calcTitle(this._config.learn_days)}">${t.calc}</button>` : ""}
-              <button data-act="reset" ${dirty.length ? "" : "disabled"}>${t.discard}</button>
+              <button data-act="reset" ${dirty.length && !this._busy ? "" : "disabled"}>${t.discard}</button>
               ${this._mode === "wun"
                 ? `<button class="primary" data-act="savewish" ${(dirty.length || !this._wunSaved) && !this._busy ? "" : "disabled"}>${t.saveWish}</button>`
                 : `<button class="primary" data-act="send" ${(dirty.length || Object.keys(syncDiff).length) && !problems.length && !this._busy ? "" : "disabled"}>${t.send}${dirty.length ? ` (${dirty.map((d) => dayS(d)).join(" ")})` : Object.keys(syncDiff).length ? ` (${t.align})` : ""}</button>`}
@@ -1850,7 +1862,7 @@ class MaxWeekProfileCard extends HTMLElement {
     const plan = [[this._config.entity, dirty], ...this._syncEntities().map((e) => [e, diff[e] || []])].filter(([, ds]) => ds.length);
     if (!plan.length) return;
     this._busy = true;
-    this._say(t.sending);
+    this._say(t.sending); this._render();   // redraw: Send and Discard are locked while sending
     try {
       const per = {};
       for (const [ent, days] of plan) {
