@@ -53,6 +53,8 @@ Alle Optionen stehen in der [englischen README](README.md#configuration). Die wi
 | `duty_cycle` | – | Sensor mit der Funkauslastung in % (max2mqtt-Bridge), steht neben der Überschrift |
 | `language` | Sprache von HA | `en` oder `de` |
 
+**Neue Thermostate:** MAX!-Thermostate lassen sich nicht nach ihrem Wochenprogramm fragen. Nach dem Anlernen kennt max2mqtt es deshalb nicht, und das Attribut `programme` fehlt. Die Karte bietet dann **Startprogramm anlegen** an (eine Temperatur für die ganze Woche). Bearbeiten und **Senden** drücken – es gehen alle sieben Tage raus. Das Programm läuft nur im Modus `auto`; ein frisch angelerntes Thermostat steht eventuell noch auf manuell (`heat`).
+
 ### Experimentell: „Soll berechnen“
 
 Mit `wish_script` bekommt die Karte eine zweite Kurve „Wunsch“ (die gewünschte Raumtemperatur) und einen Knopf „Soll berechnen“. Sie lernt aus dem Verlauf der letzten `learn_days` Tage, wie früh geschaltet werden muss und welcher Sollwert die Wunschtemperatur ergibt. Mit `flow_temp` und `outside_temp` rechnet sie ein kleines Raummodell (Wärmebilanz von Raum, Heizkörper und Ventil) und optimiert das Programm. Dieser Teil braucht eigene Helfer (Skript und Sensor, die die Wunschkurve speichern) und wird noch in einem Haus erprobt – Details im Kopf der Quelldatei.
