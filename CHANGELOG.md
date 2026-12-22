@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.12.0
+<sub>2026-12-22</sub>
+
+- Thermostats without a week programme (for example just paired with max2mqtt): instead of only "No week programme" the card offers a start programme, one temperature for the whole week (the eco temperature, otherwise 17 °C). It is a draft: edit it as usual, nothing is sent before "Send", and then all seven days are sent.
+
 ## 0.11.2
 <sub>2026-12-03</sub>
 

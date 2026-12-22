@@ -27,7 +27,7 @@
  * Options: see README.md.
  */
 
-const VERSION = "0.11.2";
+const VERSION = "0.12.0";
 // escape text from the configuration before it goes into innerHTML
 const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
@@ -88,6 +88,9 @@ const I18N = {
     thermostat: "Thermostat",
     thermostatTitle: "programme in the thermostat",
     empty: "No week programme (attribute programme missing)",
+    startInfo: "max2mqtt does not know a week programme of this thermostat yet (normal after pairing; MAX! thermostats cannot be asked for it).",
+    startBtn: (temp) => `Create a start programme (${temp} °C all week)`,
+    startReady: "Draft – edit it, then send it. Nothing has been sent yet.",
     help: "Click a step: select it, ✕ deletes it · Double-click: new section · Drag: step = °C, edge = time",
     valve: "Actual + valve",
     valveTitle: "Show actual temperature and valve opening (today: last 24 h)",
@@ -182,6 +185,9 @@ const I18N = {
     thermostat: "Thermostat",
     thermostatTitle: "Programm im Thermostat",
     empty: "Kein Wochenprogramm (Attribut programme fehlt)",
+    startInfo: "max2mqtt kennt noch kein Wochenprogramm dieses Thermostats (nach dem Anlernen normal; MAX!-Thermostate lassen sich nicht danach fragen).",
+    startBtn: (temp) => `Startprogramm anlegen (${temp} °C, ganze Woche)`,
+    startReady: "Entwurf – bearbeiten, dann senden. Noch nichts gesendet.",
     help: "Einfachklick auf eine Stufe: auswählen, ✕ löscht sie · Doppelklick: neuer Abschnitt · Ziehen: Stufe = °C, Kante = Uhrzeit",
     valve: "Ist + Ventil",
     valveTitle: "Ist-Temperatur und Ventilöffnung einblenden (heute: letzte 24 h)",
@@ -929,7 +935,7 @@ class MaxWeekProfileCard extends HTMLElement {
       const parsed = parseProgramme(src);
       const x = this._st.dev;
       const wasDirty = x.prog && this._dirtyOf("dev").length > 0;
-      x.orig = parsed;
+      x.orig = parsed || (wasDirty ? {} : null);   // unsent draft without a device state: all days stay "changed"
       if (!wasDirty || !x.prog) x.prog = parsed ? clone(parsed) : null;
       changed = true;
     }
@@ -941,7 +947,7 @@ class MaxWeekProfileCard extends HTMLElement {
       const wk = JSON.stringify(raw || null) + "|" + this._srcKey;
       if (wk !== this._wunKey) {
         this._wunKey = wk;
-        const parsed = parseProgramme(raw) || (this._st.dev.orig ? clone(this._st.dev.orig) : null);
+        const parsed = parseProgramme(raw) || (this._st.dev.orig && Object.keys(this._st.dev.orig).length ? clone(this._st.dev.orig) : null);
         const y = this._st.wun;
         this._wunSaved = !!raw;
         const wasDirty = y.prog && this._dirtyOf("wun").length > 0;
@@ -1022,6 +1028,43 @@ class MaxWeekProfileCard extends HTMLElement {
     const x = this._st[m];
     if (!x.prog || !x.orig) return [];
     return DAYS.filter((d) => x.prog[d] && dayKey(x.prog[d]) !== dayKey(x.orig[d]));
+  }
+  // thermostat without a week programme (e.g. just paired): offer a start programme
+  _canStart() {
+    const st = this._hass && this._hass.states[this._config.entity];
+    return !this._config.readonly && !this._st.dev.prog && !!(st && st.attributes.device_rf_address);
+  }
+  // eco temperature of the thermostat, otherwise 17 °C; within the limits and not blocked
+  _startTemp() {
+    const st = this._hass.states[this._config.entity], { min, max } = this._limits();
+    const eco = Number(st.attributes.eco_temp);
+    const want = Math.min(max, Math.max(min, Math.round((eco > 0 ? eco : 17) * 2) / 2));
+    for (let k = 0; k <= 60; k++) {
+      for (const v of [want + k / 2, want - k / 2]) if (v >= min && v <= max && !this._forbidden(v)) return v;
+    }
+    return want;
+  }
+  // flat draft for all days; the device state stays "unknown" (empty), so every day counts as changed and is sent
+  _createStart() {
+    if (!this._canStart()) return;
+    const temp = this._startTemp();
+    const flat = () => Object.fromEntries(DAYS.map((d) => [d, [{ t: temp, e: 1440 }]]));
+    this._st.dev.prog = flat(); this._st.dev.orig = {};
+    if (!this._st.wun.prog) { this._st.wun.prog = flat(); this._st.wun.orig = flat(); }
+    this._mode = "dev"; this._sel = null; this._grp = "auto";
+    this._say(T().startReady);
+    this._render();
+  }
+  // discard: back to the device state; without one the draft disappears
+  _discard() {
+    if (this._mode === "dev" && !Object.keys(this._orig || {}).length) {
+      this._st.dev.prog = this._st.dev.orig = null;
+      if (!this._wunSaved) this._st.wun.prog = this._st.wun.orig = null;
+    } else this._prog = clone(this._orig);
+    if (this._mode === "dev") { this._hints = null; this._pred = null; }
+    this._sel = null;
+    this._say("");
+    this._render();
   }
   _setMode(m) {
     if (m === this._mode) return;
@@ -1284,7 +1327,9 @@ class MaxWeekProfileCard extends HTMLElement {
           <span class="tabs"><span class="gtabs">${gtabs}</span><span class="dtabs">${tabs}</span></span>
         </div>
         ${this._prog ? `<div class="chart"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet"></svg></div>`
-          : `<div class="empty">${t.empty}</div>`}
+          : this._canStart()
+            ? `<div class="empty">${t.startInfo}<br><button class="primary" data-act="start">${t.startBtn(fmtT(this._startTemp()))}</button></div>`
+            : `<div class="empty">${t.empty}</div>`}
         ${ro || !this._prog ? "" : `
           <div class="hint">${t.help}${this._link() ? t.midHelp : ""}</div>
           <div class="tools">
@@ -1312,7 +1357,8 @@ class MaxWeekProfileCard extends HTMLElement {
     const sw = this.shadowRoot.querySelector('[data-act="savewish"]'); if (sw) sw.addEventListener("click", () => this._saveWish());
     const calc = this.shadowRoot.querySelector('[data-act="calc"]'); if (calc) calc.addEventListener("click", () => this._calc());
     this.shadowRoot.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => this._setMode(b.dataset.mode)));
-    const reset = this.shadowRoot.querySelector('[data-act="reset"]'); if (reset) reset.addEventListener("click", () => { this._prog = clone(this._orig); if (this._mode === "dev") { this._hints = null; this._pred = null; } this._say(""); this._render(); });
+    const reset = this.shadowRoot.querySelector('[data-act="reset"]'); if (reset) reset.addEventListener("click", () => this._discard());
+    const start = this.shadowRoot.querySelector('[data-act="start"]'); if (start) start.addEventListener("click", () => this._createStart());
     if (this._prog) { this._yr = this._yRange(); this._renderSvg(); if (!ro) this._renderRows(); }
   }
 
@@ -1915,6 +1961,7 @@ const CSS = `
   .hints .mdl { font-style: italic; }
   .sync { font-size: 12px; color: var(--secondary-text-color); margin: 2px 0; }
   .empty { padding: 16px 0; color: var(--secondary-text-color); }
+  .empty button { margin-top: 10px; }
   .dlg-back { position: absolute; inset: 0; background: rgba(0,0,0,.35); display: flex; align-items: flex-end; justify-content: center; padding: 12px; border-radius: inherit; }
   .dlg { background: var(--card-background-color, #1c2126); border: 1px solid var(--primary-color); border-radius: 4px; padding: 10px 14px;
     font-size: 14px; color: var(--primary-text-color); display: flex; flex-direction: column; gap: 8px; max-width: 420px; width: 100%; }

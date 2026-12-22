@@ -63,6 +63,8 @@ entity: climate.max_living_room   # climate entity of max2mqtt (attribute "progr
 
 **Sending:** without `send_script` the card sets the max2mqtt text entities `text.max_<rf>_week_profile_<day>` (one command per day). With `send_script` it calls the script with `{rf, programm: {monday: [{temp, until}], …}}` (changed days only); the script can publish to `max/<rf>/programme/set` so max2mqtt can combine Mon–Fri into one telegram. The script may return `{ok: false, message: "…"}` to refuse.
 
+**New thermostats:** MAX! thermostats cannot be asked for their week programme, so after pairing max2mqtt does not know it and the attribute `programme` is missing. The card then offers **Create a start programme** (one temperature for the whole week). Edit it and press **Send** – all seven days are sent. The programme only runs while the thermostat is in `auto` mode; a newly paired one may still be in manual mode (`heat`).
+
 ### Experimental: "Calculate setpoints"
 
 With `wish_script` the card gets a second curve "Wish" (the room temperature you want) and a button "Calculate setpoints". It learns from the history of the last `learn_days` days how early to switch and which setpoint gives the wished room temperature. With `flow_temp` and `outside_temp` it fits a small room model (heat balance of room, radiator and valve) and optimises the programme. This part needs your own helpers (a script and a sensor that store the wish curve) and is still being tested in one house – the source file explains the details. Options: `wish_script`, `wish_entity`, `boiler`, `flow_temp`, `outside_temp`, `learn_days` (14), `gain` (0.8), `max_shift` (180 min), `max_k` (5 K), `overshoot_tol` (0.5 K), `overshoot_weight` (2).
