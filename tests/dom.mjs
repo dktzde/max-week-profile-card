@@ -39,7 +39,13 @@ export class Element {
   get root() { let n = this; while (n.parent) n = n.parent; return n; }
   get isConnected() { return !!this.root.host; }
   focus() { this.root.focused = this; }
-  blur() { if (this.root.focused === this) this.root.focused = null; this.fire("blur"); }
+  // the user types: unlike a value set by a script, the browser reports it as "change" when the field is left
+  type(text) { this.value = text; this._typed = true; }
+  blur() {
+    if (this.root.focused === this) this.root.focused = null;
+    if (this._typed) { this._typed = false; this.fire("change"); }
+    this.fire("blur");
+  }
   get activeElement() { return this.focused && this.focused.root === this ? this.focused : null; }
 
   get textContent() { return this.children.map((c) => c.textContent).join(""); }

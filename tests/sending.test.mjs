@@ -160,8 +160,9 @@ describe("acknowledgement", () => {
     report(ui, "not_acknowledged", NOW + 5000, rest);
     assert.equal(ui.text(".ack-bad"), "✗ Wed not acknowledged – send again");
     assert.equal(ui.draft("wednesday"), CHANGED);
+    const before = texts(ui).length;
     await ui.send();
-    assert.deepEqual(texts(ui).at(-1), [textEntity("wednesday"), CHANGED]);
+    assert.deepEqual(texts(ui).slice(before), [[textEntity("wednesday"), CHANGED]], "sent once more");
   });
 });
 

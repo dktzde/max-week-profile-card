@@ -47,11 +47,14 @@ describe("table", () => {
     assert.match(ui.table()[2], /–24:00 /);
   });
   test("Enter applies the value by leaving the field", () => {
-    const ui = mount();
+    const ui = single(WORK);
     const f = ui.field(1, "t");
-    f.focus();
+    f.focus(); f.type("19,3");
+    assert.equal(ui.draft("wednesday"), WORK, "nothing applied while typing");
     assert.ok(f.fire("keydown", { key: "Enter" }).defaultPrevented);
     assert.equal(ui.card.shadowRoot.activeElement, null);
+    assert.equal(ui.draft("wednesday"), "17,06:00,19.5,22:00,17");
+    assert.equal(ui.field(1, "t").value, "19.5");
   });
   test("a redraw while typing keeps the field, the focus and the typed text", () => {
     const ui = mount();

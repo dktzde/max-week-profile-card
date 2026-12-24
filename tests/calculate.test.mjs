@@ -79,6 +79,21 @@ describe("room model", () => {
     const r = page.fitRoomModel({ C: history().slice(0, 10), V: [], VL: [], TA: [], kessel: null, now: NOW, learnDays: 14 });
     assert.equal(r.ok, false);
   });
+  test("enough data: the model follows the room it was fitted to", () => {
+    // ten days of a made-up room: flow 50 °C, outside 5 °C, the valve opens with the difference setpoint − actual
+    const C = [], V = [], start = new Date(2026, 0, 4).getTime();
+    let ist = 17;
+    for (let ts = start, i = 0; ts <= NOW; ts += 300000, i++) {
+      const hour = new Date(ts).getHours(), soll = hour >= 6 && hour < 22 ? 21 : 17, v = Math.max(0, Math.min(100, (soll - ist) * 50));
+      if (i % 6 === 0) { C.push({ ts, ist: Math.round(ist * 10) / 10, soll, prog: inner(WORK), mode: "auto", preset: "none" }); V.push({ ts, v }); }
+      ist += (0.1 * v / 100 * (50 - ist) - 0.05 * (ist - 5)) / 12;
+    }
+    const r = page.fitRoomModel({ C, V, VL: [{ ts: start, v: 50 }], TA: [{ ts: start, v: 5 }], kessel: null, now: NOW, learnDays: 14 });
+    assert.equal(r.ok, true);
+    assert.ok(r.b > 0 && r.mae < 0.5, `loss ${r.b}, mean deviation ${r.mae} K`);
+    const warm = page.simulateDay(r, "monday", plain(parseDay(slots("21"))), null, 17).at(-1).T, cold = page.simulateDay(r, "monday", plain(parseDay(slots("5"))), null, 17).at(-1).T;
+    assert.ok(warm > 19 && cold < 17, `heating ${warm} °C, off ${cold} °C`);
+  });
   test("equations: solution, no solution, never negative", () => {
     assert.deepEqual(plain(page.solveLinear([[0, 2], [4, 0]], [6, 8])), [2, 3]);
     assert.equal(page.solveLinear([[1, 1], [2, 2]], [1, 2]), null);
