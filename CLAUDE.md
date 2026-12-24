@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **Read [`STATUS.md`](STATUS.md) first.** It holds the current state, the next steps and the conventions. Update it after every step, so the next session can continue without the chat history.
 
-The card is one file, `max-week-profile-card.js` (no build). Check the syntax with `node --check max-week-profile-card.js`. All user-visible texts are in `I18N` (English and German) – change both.
+The card is one file, `max-week-profile-card.js` (no build). Check the syntax with `node --check max-week-profile-card.js` and run the tests with `node --test` (Node 22 or newer, nothing to install; see `tests/`). All user-visible texts are in `I18N` (English and German) – change both.
 
 ## Git, commits and pull requests
 

@@ -2,7 +2,7 @@
 
 Handover file for the maintainer and for Claude Code sessions working on this repository. **Read this first, and update it after every step** (state, decisions, next steps), so the next session can continue without the chat history.
 
-Last updated: 2026-12-22 (0.12.0: start programme for thermostats without one)
+Last updated: 2026-12-25 (unit tests)
 
 ## Current state
 
@@ -23,6 +23,12 @@ Last updated: 2026-12-22 (0.12.0: start programme for thermostats without one)
 
 ## Known issues and backlog
 
+- Bugs found while writing the tests (2026-12-25), not fixed yet. Each has a test marked `todo` in `tests/`; remove the mark together with the fix:
+  - A day the thermostat did not acknowledge: max2mqtt removes it from `programme`, the card then drops the draft of that day, and Send stays disabled although the card says "send again".
+  - A day missing in `programme`: "+ Section" throws a TypeError, and if it is the day shown, the group dialog preselects it; applying it empties the whole group and Send sends empty programmes.
+  - With an unsent draft, a change of another day made elsewhere is not taken over: the old values count as a change and are sent back.
+  - Error messages (e.g. from `send_script`) are not escaped when the card is redrawn.
+  - Two cards on one page with a different `language`: a card redrawn by a click uses the language of the card updated last.
 - Dragging in the Home Assistant companion app not verified.
 - `wish_entity` default is still `sensor.max_wunschprogramme` (name from the maintainer's setup).
 
@@ -36,7 +42,8 @@ Last updated: 2026-12-22 (0.12.0: start programme for thermostats without one)
 ## Key files
 
 - `max-week-profile-card.js` – the card
+- `tests/` – unit tests, run with `node --test` (no packages needed): `card.mjs` loads the card with a mocked Home Assistant, `dom.mjs` is the small DOM for it
 - `README.md`, `README.de.md` – documentation (English, German)
 - `CHANGELOG.md`, `hacs.json`, `LICENSE`
-- `.github/workflows/hacs.yml` – HACS validation
+- `.github/workflows/hacs.yml` – HACS validation; `tests.yml` – unit tests
 - `images/screenshot.jpg` – screenshot used in both READMEs
