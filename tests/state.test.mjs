@@ -427,6 +427,17 @@ describe("wish curve (experimental)", () => {
     assert.deepEqual(plain(ui.card._dirtyDays()), ["sunday"]);
     assert.ok(!ui.one('[data-act="savewish"]').disabled);
   });
+  test("a wish put back to the old value while it is being saved is still unsaved afterwards", async () => {
+    let done;
+    const ui = mount({ ...options(week()), onCall: (u, c) => new Promise((r) => { done = () => { u.update(wish(c.data.programm)); r(); }; }) });
+    ui.press('[data-mode="wun"]'); ui.day("monday"); ui.enter(1, "t", "22");
+    ui.press('[data-act="savewish"]'); await settle();
+    ui.enter(1, "t", "21");
+    ui.update(wish(week({ sunday: "19" })));   // another change is reported first
+    done(); await settle();
+    assert.equal(ui.draft("monday"), WORK);
+    assert.deepEqual(plain(ui.card._dirtyDays()), ["monday"]);
+  });
   test("a wish that does not arrive is reported and can be saved again", async () => {
     const ui = mount(options());
     ui.press('[data-mode="wun"]'); ui.enter(1, "t", "22");

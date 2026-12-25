@@ -876,10 +876,12 @@ class MaxWeekProfileCard extends HTMLElement {
     // `boiler` (English name) or `kessel` (older name of the same option)
     this._config.kessel = this._config.boiler ?? this._config.kessel;
     this._mode = this._mode || "dev";          // "dev" = thermostat, "wun" = wish
-    this._st = { dev: { prog: null, orig: null }, wun: { prog: null, orig: null } };
+    // per curve: prog = shown and edited, orig = reported by Home Assistant, base = what the card itself last showed, saved or
+    // sent; a day edited by the user is one that differs from base (see _takeOver)
+    this._st = { dev: { prog: null, orig: null, base: null }, wun: { prog: null, orig: null, base: null } };
     this._known = false;                       // does the thermostat report a programme?
-    this._wait = {};                           // days sent and not acknowledged yet, see _unacked()
-    this._wunKey = null; this._hints = null;
+    this._wait = { dev: {}, wun: {} };         // days sent (saved) and not settled yet, see _settle(); also per sync entity
+    this._wunKey = null; this._wunSaved = false; this._hints = null;
     this._day = this._day || todayKey();
     this._grp = this._grp === undefined ? "auto" : this._grp;   // "wd" | "we" | "all" | null (single day) | "auto" (start)
     this._dlg = null;
@@ -930,14 +932,20 @@ class MaxWeekProfileCard extends HTMLElement {
     const st = hass.states[this._config.entity];
     const src = st ? st.attributes.programme : undefined;
     const key = JSON.stringify(src === undefined ? null : src) + (this._rf() ? "" : " no address");
-    if (key !== this._srcKey) {
+    const parsed = key !== this._srcKey ? parseProgramme(src) : this._known ? this._st.dev.orig : null;
+    // neither programme nor address = unavailable: an unsent draft and the last known programme stay as they are
+    const lost = !parsed && !this._rf();
+    const sent = lost ? {} : this._settle("dev", parsed, st.attributes.programme_status || {});
+    if (key !== this._srcKey || sent.done) {
       this._srcKey = key;
-      const parsed = parseProgramme(src);
       this._known = !!parsed;
-      // neither programme nor address = unavailable: an unsent draft and the last known programme stay as they are
-      if (parsed || this._rf() || !this._dirtyOf("dev").length) this._takeOver("dev", parsed, this._unacked(st));
+      if (!lost || !this._dirtyOf("dev").length) this._takeOver("dev", parsed, sent);
       changed = true;
-    } else this._unacked(st);
+    }
+    for (const e of this._syncEntities()) {
+      const x = this._wait[e] && hass.states[e];
+      if (x) this._settle(e, parseProgramme(x.attributes.programme));
+    }
     // wish curve: stored per RF address in wish_entity (attribute wunsch); missing → copy of the thermostat programme
     if (this._wishOn()) {
       const ws = hass.states[this._config.wish_entity];
@@ -951,7 +959,7 @@ class MaxWeekProfileCard extends HTMLElement {
       if (wk !== this._wunKey && !keep) {
         this._wunKey = wk;
         this._wunSaved = !!raw;
-        this._takeOver("wun", from);
+        this._takeOver("wun", from, this._settle("wun", from));
         changed = true;
       }
     }
@@ -969,30 +977,61 @@ class MaxWeekProfileCard extends HTMLElement {
     if ((!this._built || changed) && !this._dragging) this._render();
     else this._live();
   }
-  // new state from Home Assistant: days with an unsent change (and `back`) stay a draft, all other days follow the state
-  _takeOver(m, state, back = {}) {
-    const x = this._st[m], draft = { ...back };
-    for (const d of this._dirtyOf(m)) draft[d] = x.prog[d];
-    const some = state || Object.keys(draft).length > 0;
-    x.orig = some ? { ...state } : null;
-    x.prog = some ? { ...clone(x.orig), ...draft } : null;
-  }
-  // max2mqtt shows a day in `programme` as soon as it is sent and removes it if the thermostat does not acknowledge it.
-  // Such a day must become a draft again: returns {day: sections} of the days removed since the last call.
-  _unacked(st) {
-    const back = {}, a = st ? st.attributes : {};
-    if (!Object.keys(this._wait).length || (!a.programme && !this._rf())) return back;
-    const now = parseProgramme(a.programme) || {};
-    for (const [d, w] of Object.entries(this._wait)) {
-      const s = (a.programme_status || {})[d];
-      const same = !!now[d] && dayKey(now[d]) === dayKey(w.day);
-      const acked = !!s && s.state === "acknowledged" && s.at !== w.at;
-      if (same && !acked) { w.seen = true; continue; }
-      if (!same && !w.seen) continue;   // still the state before the day was sent
-      if (!now[d] && !acked) back[d] = w.day;
-      delete this._wait[d];             // acknowledged, removed or changed elsewhere
+  // new state from Home Assistant for one curve, day by day: a day edited since the card itself last set it (differs from
+  // base) stays as it is, also if it was put back to the old value after sending. So does a day sent and not reported yet
+  // (`open`). A day not acknowledged becomes a draft again (`back`). All other days follow the state.
+  _takeOver(m, state, { open = {}, back = {} } = {}) {
+    const x = this._st[m], prog = {}, base = {};
+    for (const d of DAYS) {
+      const now = state && state[d], mine = x.prog && x.prog[d], b = x.base && x.base[d];
+      if (mine && (dayKey(mine) !== dayKey(b) || (open[d] && dayKey(mine) === dayKey(open[d])))) {
+        prog[d] = mine;
+        if (open[d] ? b : now) base[d] = open[d] ? b : now;
+      } else {
+        if (back[d] || now) prog[d] = clone(back[d] || now);
+        if (now) base[d] = now;
+      }
     }
-    return back;
+    const some = state || Object.keys(prog).length > 0;
+    x.orig = some ? { ...state } : null;
+    x.prog = some ? prog : null;
+    x.base = some ? base : null;
+  }
+  // `days` of `prog` are on their way to the thermostat (w = "dev" or a sync entity) or to wish_entity ("wun")
+  _posted(w, days, prog, status = {}) {
+    const wait = this._wait[w] = this._wait[w] || {}, x = this._st[w];
+    for (const d of days) {
+      const f = wait[d];
+      // `before`: days sent earlier whose report may still arrive
+      wait[d] = { day: clone(prog[d]), at: (status[d] || {}).at, seen: false, before: f && !f.seen ? [...f.before, dayKey(f.day)] : [] };
+      if (x) x.base = { ...x.base, [d]: clone(prog[d]) };
+    }
+  }
+  // refused, so never sent: compare with the reported state again
+  _refused(w, days) {
+    const x = this._st[w];
+    for (const d of days) {
+      if (!this._wait[w][d] || this._wait[w][d].seen) continue;
+      delete this._wait[w][d];
+      if (x) x.base = { ...x.base, [d]: (x.orig || {})[d] };
+    }
+  }
+  // Compares the days sent with the reported ones (`now`). max2mqtt shows a day in `programme` as soon as it receives it and
+  // removes it if the thermostat does not acknowledge it. → open: not reported yet, back: not acknowledged, done: any settled
+  _settle(w, now, status = {}) {
+    const open = {}, back = {}, wait = this._wait[w];
+    let done = false;
+    for (const [d, f] of Object.entries(wait)) {
+      const s = status[d], acked = !!s && s.state === "acknowledged" && s.at !== f.at;
+      const k = now && now[d] ? dayKey(now[d]) : "", same = k === dayKey(f.day);
+      if (same && w === "dev" && !acked) { f.seen = true; continue; }
+      if (same || (!k && acked) || (f.seen && !f.before.includes(k))) {
+        if (!k && !acked) back[d] = f.day;
+        delete wait[d];                 // arrived, removed or changed elsewhere
+        done = true;
+      } else { f.seen = false; open[d] = f.day; }
+    }
+    return { open, back, done };
   }
   // values in the header (duty cycle, actual temperature of a read-only card): update without redrawing the card
   _liveHtml() {
@@ -1052,8 +1091,9 @@ class MaxWeekProfileCard extends HTMLElement {
   _wishOn() { return !this._config.readonly && !!this._config.wish_script && !!this._config.wish_entity; }
   _dirtyOf(m) {
     const x = this._st[m];
-    if (!x.prog || !x.orig) return [];
-    return DAYS.filter((d) => x.prog[d] && dayKey(x.prog[d]) !== dayKey(x.orig[d]));
+    if (!x.prog) return [];
+    const differs = (d, o) => dayKey(x.prog[d]) !== dayKey((o || {})[d]);
+    return DAYS.filter((d) => x.prog[d] && (differs(d, x.orig) || differs(d, x.base)));
   }
   // thermostat without a week programme (e.g. just paired): offer a start programme
   _canStart() {
@@ -1079,8 +1119,8 @@ class MaxWeekProfileCard extends HTMLElement {
     const temp = this._canStart() ? this._startTemp() : null;
     if (temp === null) return;
     const flat = () => Object.fromEntries(DAYS.map((d) => [d, [{ t: temp, e: 1440 }]]));
-    this._st.dev.prog = flat(); this._st.dev.orig = {};
-    if (!this._st.wun.prog) { this._st.wun.prog = flat(); this._st.wun.orig = flat(); }
+    this._st.dev = { prog: flat(), orig: {}, base: {} };
+    if (!this._st.wun.prog) this._st.wun = { prog: flat(), orig: flat(), base: flat() };
     this._mode = "dev"; this._sel = null;
     // keep the chosen group, otherwise the group of the day shown (all days are equal)
     if (!GROUPS[this._grp] || !GROUPS[this._grp].includes(this._day)) this._grp = GROUPS.wd.includes(this._day) ? "wd" : "we";
@@ -1090,11 +1130,13 @@ class MaxWeekProfileCard extends HTMLElement {
   // discard: back to the device state; without one the draft disappears
   _discard() {
     if (this._busy) return;   // the draft is being sent
+    const none = () => ({ prog: null, orig: null, base: null });
     if (this._mode === "dev" && !this._known) {
       // never had a programme: also remove the wish made from the start programme
-      if (!this._wunSaved && !Object.keys(this._orig || {}).length) this._st.wun.prog = this._st.wun.orig = null;
-      this._st.dev.prog = this._st.dev.orig = null;
-    } else this._prog = clone(this._orig);
+      if (!this._wunSaved && !Object.keys(this._orig || {}).length) this._st.wun = none();
+      this._st.dev = none();
+    } else { this._prog = clone(this._orig); this._st[this._mode].base = this._orig; }
+    if (this._mode === "dev") for (const e of this._syncEntities()) delete this._wait[e];
     if (this._mode === "dev") { this._hints = null; this._pred = null; }
     this._sel = null;
     this._say("");
@@ -1123,7 +1165,8 @@ class MaxWeekProfileCard extends HTMLElement {
     for (const e of this._syncEntities()) {
       const st = this._hass && this._hass.states[e];
       const p = parseProgramme(st && st.attributes.programme) || {};
-      const days = DAYS.filter((d) => target[d] && dayKey(p[d]) !== dayKey(target[d]));
+      const sent = this._wait[e] || {};   // not reported yet: it will have the day sent
+      const days = DAYS.filter((d) => target[d] && (dayKey(p[d]) !== dayKey(target[d]) || (sent[d] && dayKey(sent[d].day) !== dayKey(target[d]))));
       if (days.length) out[e] = days;
     }
     return out;
@@ -1871,11 +1914,13 @@ class MaxWeekProfileCard extends HTMLElement {
     const programm = {};
     for (const d of DAYS) programm[d] = normalize(this._st.wun.prog[d] || []).map((s) => ({ temp: s.t, until: toHHMM(s.e) }));
     this._busy = true; this._say(t.savingWish);
+    const days = this._dirtyOf("wun");
+    this._posted("wun", days, this._st.wun.prog);
     try {
       const [dom, name] = this._config.wish_script.split(".");
       const r = await this._hass.callService(dom, name, { rf, programm }, undefined, true, true);
       const a = r && r.response;
-      if (a && a.ok === false) throw new Error(a.message || a.meldung || t.rejected);
+      if (a && a.ok === false) { this._refused("wun", days); throw new Error(a.message || a.meldung || t.rejected); }
       // did it arrive? The sensor must show the wish within 5 s (otherwise e.g. a template error → the wish would be lost)
       const want = JSON.stringify(parseProgramme(programm));
       let ok = false;
@@ -1885,7 +1930,7 @@ class MaxWeekProfileCard extends HTMLElement {
         if (!ok) await new Promise((res) => setTimeout(res, 250));
       }
       if (!ok) throw new Error(t.wishMissing(this._config.wish_entity));
-      this._st.wun.orig = parseProgramme(programm); this._wunSaved = true;   // not .prog: it may have been edited meanwhile
+      this._wunSaved = true;
       this._busy = false; this._say(t.wishSaved); this._render();
     } catch (e) {
       this._busy = false; this._say(t.error(e && e.message ? e.message : e), true); this._render();
@@ -1911,17 +1956,18 @@ class MaxWeekProfileCard extends HTMLElement {
         if (!rf) throw new Error(t.rfUnknownOf(ent));
         const programm = {};
         for (const d of days) programm[d] = normalize(target[d]).map((s) => ({ temp: s.t, until: toHHMM(s.e) }));
-        if (ent === this._config.entity) {
-          for (const d of days) this._wait[d] = { day: target[d], at: ((st.attributes.programme_status || {})[d] || {}).at };
-        }
+        const w = ent === this._config.entity ? "dev" : ent;
+        const posted = (ds) => this._posted(w, ds, target, (this._hass.states[ent] || st).attributes.programme_status);
         if (this._config.send_script) {
           const [dom, name] = this._config.send_script.split(".");
+          posted(days);
           const r = await this._hass.callService(dom, name, { rf, programm }, undefined, true, true);
           const a = r && r.response;
-          if (a && a.ok === false) throw new Error(`${this._shortName(ent)}: ${a.message || a.meldung || t.rejected}`);
+          if (a && a.ok === false) { this._refused(w, days); throw new Error(`${this._shortName(ent)}: ${a.message || a.meldung || t.rejected}`); }
         } else {
           for (const d of days) {
             const fhem = programm[d].map((s, i, a) => (i < a.length - 1 ? `${s.temp},${s.until}` : `${s.temp}`)).join(",");
+            posted([d]);
             await this._hass.callService("text", "set_value", { entity_id: `text.max_${rf.toLowerCase()}_week_profile_${d}`, value: fhem });
           }
         }

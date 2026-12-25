@@ -224,6 +224,60 @@ describe("acknowledgement", () => {
     assert.equal(ui.draft("wednesday"), "");
     assert.ok(!ui.sendable());
   });
+  test("acknowledged and removed in the first report after sending: no draft; a newer edit stays", async () => {
+    for (const edited of [false, true]) {
+      const ui = await sent();
+      if (edited) ui.enter(1, "t", "23");
+      report(ui, "acknowledged", NOW + 5000, without("wednesday"));
+      assert.equal(ui.draft("wednesday"), edited ? "17,06:00,23,22:00,17" : "");
+      assert.equal(ui.sendable(), edited);
+    }
+  });
+  test("put back to the old value before the thermostat reports the change: the old value is a draft and can be sent", async () => {
+    const ui = await sent();
+    ui.enter(1, "t", "21");
+    assert.equal(ui.sendLabel(), "Send (Wed)");
+    ui.update({ [ENTITY]: climate(week({ sunday: "19" })) });   // something else is reported first
+    assert.equal(ui.draft("sunday"), "19");
+    report(ui, "pending");
+    assert.equal(ui.draft("wednesday"), WORK);
+    assert.equal(ui.sendLabel(), "Send (Wed)");
+    await ui.send();
+    assert.deepEqual(texts(ui).map((x) => x[1]), [CHANGED, WORK]);
+    // the thermostat does not answer: the day stays a draft
+    report(ui, "pending", NOW + 6000, week());
+    report(ui, "not_acknowledged", NOW + 7000, without("wednesday"));
+    assert.equal(ui.draft("wednesday"), WORK);
+    assert.ok(ui.sendable());
+  });
+  test("put back and sent again before the first report: the late first report changes nothing", async () => {
+    const ui = await sent();
+    ui.enter(1, "t", "21"); await ui.send();
+    ui.update({ [ENTITY]: climate(week({ sunday: "19" })) });
+    report(ui, "pending");
+    assert.equal(ui.draft("wednesday"), WORK);
+    report(ui, "pending", NOW + 6000, week());
+    assert.ok(!ui.sendable());
+    report(ui, "not_acknowledged", NOW + 7000, without("wednesday"));
+    assert.equal(ui.draft("wednesday"), WORK);
+  });
+  test("discarding right after sending: the card follows the thermostat", async () => {
+    const ui = await sent();
+    ui.discard();
+    assert.equal(ui.draft("wednesday"), WORK);
+    assert.ok(!ui.sendable());
+    report(ui, "acknowledged");
+    assert.equal(ui.draft("wednesday"), CHANGED);
+    assert.ok(!ui.sendable());
+  });
+  test("a day put back while the script refuses is no change", async () => {
+    let answer;
+    const ui = mount({ config: { send_script: "script.test_send" }, onCall: () => new Promise((r) => { answer = r; }) });
+    ui.day("wednesday"); ui.enter(1, "t", "22"); await ui.send();
+    ui.enter(1, "t", "21");
+    answer({ response: { ok: false } }); await settle();
+    assert.ok(!ui.sendable());
+  });
   test("an acknowledgement from before sending does not count", async () => {
     const old = { wednesday: { state: "acknowledged", at: isoAt(NOW - 60000) } };
     const ui = await sent({ attributes: { programme_status: old } });
@@ -295,6 +349,25 @@ describe("several thermostats in one room (sync_entities)", () => {
     const before = ui.calls.length;
     await ui.send();
     assert.deepEqual(texts(ui).slice(before), [[textEntity("wednesday"), CHANGED]]);
+  });
+  test("put back before both report the change: both get the old value", async () => {
+    const ui = room(second(week()));
+    ui.day("wednesday"); ui.enter(1, "t", "22"); await ui.send();
+    ui.enter(1, "t", "21");
+    const before = ui.calls.length;
+    await ui.send();
+    assert.deepEqual(texts(ui).slice(before), [RF, RF2].map((rf) => [textEntity("wednesday", rf), WORK]));
+    ui.update({ [ENTITY]: climate(week({ wednesday: CHANGED })), [SECOND]: second(week({ wednesday: CHANGED })) });
+    ui.update({ [ENTITY]: climate(week()), [SECOND]: second(week()) });
+    assert.ok(!ui.sendable());
+  });
+  test("discarding right after sending to both: nothing is left to send", async () => {
+    const ui = room(second(week()));
+    ui.day("wednesday"); ui.enter(1, "t", "22"); await ui.send();
+    ui.discard();
+    assert.ok(!ui.sendable());
+    ui.update({ [ENTITY]: climate(week({ wednesday: CHANGED })), [SECOND]: second(week({ wednesday: CHANGED })) });
+    assert.ok(!ui.sendable());
   });
   test("only the second one did not acknowledge: only it gets the day again", async () => {
     const ui = room(second(week()));
