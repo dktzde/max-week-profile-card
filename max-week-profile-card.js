@@ -28,7 +28,7 @@
  */
 
 const VERSION = "0.12.0";
-// escape text from the configuration before it goes into innerHTML
+// escape text from the configuration, scripts and entities before it goes into innerHTML
 const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 const W = 1000, H = 308, PL = 40, PR = 10, PT = 50, PB = 24;
@@ -1111,6 +1111,7 @@ class MaxWeekProfileCard extends HTMLElement {
   get _sel() { return this.__selDay === this._day ? this.__sel : null; }
   set _sel(v) { this.__sel = v; this.__selDay = this._day; }
   _syncEntities() { return this._config.readonly ? [] : this._config.sync_entities || []; }
+  // last word of the name; escape it before it goes into innerHTML
   _shortName(e) {
     const st = this._hass && this._hass.states[e];
     const n = st && st.attributes.friendly_name ? String(st.attributes.friendly_name) : e;
@@ -1351,7 +1352,7 @@ class MaxWeekProfileCard extends HTMLElement {
     const problems = ro ? [] : DAYS.flatMap((d) => this._problems(d));
     const syncDiff = this._mode === "dev" ? this._syncDiff() : {};
     const syncInfo = this._syncEntities().length
-      ? `<div class="sync">${t.syncInfo(1 + this._syncEntities().length, [this._config.entity, ...this._syncEntities()].map((e) => this._shortName(e)).join(", "))}${Object.keys(syncDiff).length ? t.syncDiff(Object.entries(syncDiff).map(([e, ds]) => `${this._shortName(e)} ${ds.map((d) => dayS(d)).join(" ")}`).join(", ")) : ""}</div>` : "";
+      ? `<div class="sync">${t.syncInfo(1 + this._syncEntities().length, [this._config.entity, ...this._syncEntities()].map((e) => esc(this._shortName(e))).join(", "))}${Object.keys(syncDiff).length ? t.syncDiff(Object.entries(syncDiff).map(([e, ds]) => `${esc(this._shortName(e))} ${ds.map((d) => dayS(d)).join(" ")}`).join(", ")) : ""}</div>` : "";
     // the table of sections stays in place across redraws: replacing it would take the focus from the field being
     // edited (on phones the keyboard closes, Tab/Next cannot reach the next field and the layout jumps)
     if (!this.shadowRoot.querySelector("ha-card > table.rows")) {
@@ -1383,7 +1384,7 @@ class MaxWeekProfileCard extends HTMLElement {
                 : `<button class="primary" data-act="send" ${(dirty.length || Object.keys(syncDiff).length) && !problems.length && !this._busy ? "" : "disabled"}>${t.send}${dirty.length ? ` (${dirty.map((d) => dayS(d)).join(" ")})` : Object.keys(syncDiff).length ? ` (${t.align})` : ""}</button>`}
             </span>
           </div>
-          <div class="msg${this._msgErr || problems.length ? " err" : ""}">${problems.length ? problems.join(" · ") : this._msg}</div>
+          <div class="msg${this._msgErr || problems.length ? " err" : ""}">${esc(problems.length ? problems.join(" · ") : this._msg)}</div>
           ${syncInfo}
           ${this._midDiffHtml()}
           ${this._ackHtml()}
@@ -1765,7 +1766,7 @@ class MaxWeekProfileCard extends HTMLElement {
       const bad = res.filter((r) => r.x && r.x.state === "not_acknowledged");
       const none = res.filter((r) => !r.x);
       if (ok.length !== res.length) allOk = false;
-      if (bad.length) return `<span class="ack-bad">${t.ackBad(dayS(d), multi ? bad.map((r) => this._shortName(r.e)).join(", ") + " " : "")}</span>`;
+      if (bad.length) return `<span class="ack-bad">${t.ackBad(dayS(d), multi ? bad.map((r) => esc(this._shortName(r.e))).join(", ") + " " : "")}</span>`;
       if (ok.length === res.length) {
         const tm = this._timeStr(new Date(Math.max(...ok.map((r) => Date.parse(r.x.at)))));
         return `<span class="ack-ok">✓ ${dayS(d)}${multi ? ` ${ok.length}/${res.length}` : ""} ${tm}</span>`;

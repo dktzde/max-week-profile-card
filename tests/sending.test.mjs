@@ -98,7 +98,7 @@ describe("sending", () => {
     assert.equal(ui.text(".msg"), `Error: RF address of ${ENTITY} unknown`);
     assert.deepEqual(ui.calls, []);
   });
-  test("the text of an error is shown as text, not read as HTML", { todo: "the message is not escaped when the card is redrawn (_render)" }, async () => {
+  test("the text of an error is shown as text, not read as HTML", async () => {
     const ui = mount({ config: { send_script: "script.test_send" }, onCall: () => ({ response: { ok: false, message: "use <rf> as address" } }) });
     ui.enter(1, "t", "22");
     await ui.send();
@@ -255,6 +255,15 @@ describe("several thermostats in one room (sync_entities)", () => {
     assert.equal(ui.sendLabel(), "Send (align)");
     await ui.send();
     assert.deepEqual(texts(ui), [[textEntity("monday", RF2), WORK]]);
+  });
+  test("the names of the thermostats are shown as text", async () => {
+    const named = (programme, attributes) => climate(programme, { friendly_name: "Test <b>2</b>", device_rf_address: RF2, ...attributes });
+    const ui = room(named(week({ monday: "19" })));
+    assert.match(ui.text(".sync"), /\(Room, <b>2<\/b>\) – differs: <b>2<\/b> Mon/);
+    await ui.send();
+    ui.update({ [SECOND]: named(week(), { programme_status: { monday: { state: "not_acknowledged", at: isoAt(NOW + 5000) } } }) });
+    assert.match(ui.text(".ack"), /not acknowledged/);
+    assert.ok(!ui.shown(".sync b") && !ui.shown(".ack b"));
   });
   test("equal programmes: nothing to send", () => assert.ok(!room(second(week())).sendable()));
   test("the acknowledgement counts the thermostats", async () => {
