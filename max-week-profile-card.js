@@ -1065,7 +1065,7 @@ class MaxWeekProfileCard extends HTMLElement {
   // closest allowed temperature (temp_step, limits, not blocked) to the eco temperature, otherwise to 17 °C; none → null
   _startTemp() {
     const st = this._hass.states[this._config.entity], { min, max } = this._limits();
-    const eco = Number(st.attributes.eco_temp), want = eco > 0 ? eco : 17;
+    const eco = Number(st && st.attributes.eco_temp), want = eco > 0 ? eco : 17;
     const ts = Number(this._config.temp_step) > 0 ? Number(this._config.temp_step) : 0.5;
     let best = null;
     for (let i = Math.ceil(min / ts - 1e-9); i * ts <= max + 1e-9; i++) {
@@ -1233,6 +1233,8 @@ class MaxWeekProfileCard extends HTMLElement {
     for (const d of GROUPS[g]) { const k = dayKey(this._prog && this._prog[d]); if (!m.has(k)) m.set(k, []); m.get(k).push(d); }
     return [...m.values()].sort((a, b) => b.length - a.length);
   }
+  // does the active curve have this day? (max2mqtt lists only the days it knows)
+  _filled(d) { const x = this._prog && this._prog[d]; return !!x && x.length > 0; }
   _uniform(g) { return !!this._prog && this._variants(g).length === 1; }
   _forbidden(t) { return (this._config.forbidden || []).some(([a, b]) => t >= a && t <= b); }
   _problems(d) {
@@ -1272,7 +1274,7 @@ class MaxWeekProfileCard extends HTMLElement {
     this._dlg = null; this._grp = null; this._day = d; this._sel = null;
     this._broadcast(); this._render();
   }
-  // choose a group: equal days → at once; differing days → dialog (which day applies to all?)
+  // choose a group: equal days → at once; differing days → dialog (which day applies to all? never a missing one)
   _setGroup(g) {
     const days = GROUPS[g];
     const show = days.includes(todayKey()) ? todayKey() : days[0];
@@ -1280,8 +1282,7 @@ class MaxWeekProfileCard extends HTMLElement {
       this._dlg = null; this._grp = g; this._day = days.includes(this._day) ? this._day : show;
       this._broadcast(); this._render(); return;
     }
-    const v = this._variants(g);
-    const pick = days.includes(this._day) ? this._day : v[0][0];
+    const pick = [...(days.includes(this._day) ? [this._day] : []), ...this._variants(g).flat()].find((d) => this._filled(d));
     this._dlg = { g, pick, back: this._day };
     this._day = pick;
     this._render();
@@ -1294,7 +1295,7 @@ class MaxWeekProfileCard extends HTMLElement {
   }
   _dlgOk() {
     const { g, pick } = this._dlg;
-    const src = clone(this._prog[pick] || []);
+    const src = this._prog[pick];
     for (const d of GROUPS[g]) this._prog[d] = clone(src);
     this._dlg = null; this._grp = g; this._day = pick;
     this._say(T().applied(dayS(pick), grpLong(g)));
@@ -1335,6 +1336,8 @@ class MaxWeekProfileCard extends HTMLElement {
     // group no longer uniform (new device state, discard) → single day
     if (this._prog && this._grp && this._grp !== "auto" && !ro && !this._dlg && !this._uniform(this._grp)) this._grp = null;
     const grp = this._grp === "auto" ? null : this._grp;
+    // the day chosen in the dialog was removed meanwhile (new device state)
+    if (this._dlg && !this._filled(this._dlg.pick)) { this._day = this._dlg.back; this._dlg = null; }
     const inGrp = (d) => grp && GROUPS[grp].includes(d);
     const gtabs = Object.keys(GROUPS).map((g) => `<button class="gtab${grp === g ? " on" : ""}${GROUPS[g].some((d) => dirty.includes(d)) ? " dirty" : ""}" data-grp="${g}">${grpN(g)}</button>`).join("");
     const tabs = DAYS.map((d) => `<button class="tab${!grp && d === this._day ? " on" : ""}${inGrp(d) ? " in" : ""}${dirty.includes(d) ? " dirty" : ""}${d === todayKey() ? " today" : ""}" data-day="${d}">${dayS(d)}</button>`).join("");
@@ -1342,7 +1345,7 @@ class MaxWeekProfileCard extends HTMLElement {
       <div class="dlg-back"><div class="dlg">
         <div>${this._dlgText()}</div>
         <div>${t.dlgQ(grpLong(this._dlg.g))}</div>
-        <select class="dlg-pick">${GROUPS[this._dlg.g].map((d) => `<option value="${d}"${d === this._dlg.pick ? " selected" : ""}>${dayS(d)}</option>`).join("")}</select>
+        <select class="dlg-pick">${GROUPS[this._dlg.g].filter((d) => this._filled(d)).map((d) => `<option value="${d}"${d === this._dlg.pick ? " selected" : ""}>${dayS(d)}</option>`).join("")}</select>
         <div class="dlg-btn"><button data-dlg="cancel">${t.cancel}</button><button class="primary" data-dlg="ok">${t.apply}</button></div>
       </div></div>` : "";
     const problems = ro ? [] : DAYS.flatMap((d) => this._problems(d));
@@ -1650,6 +1653,14 @@ class MaxWeekProfileCard extends HTMLElement {
     this._changed();
   }
   _addLongest() {
+    if (!this._filled(this._day)) {
+      // missing day: one section for the whole day, as in the start programme
+      const temp = this._startTemp();
+      if (temp === null) return this._say(T().startNone, true);
+      this._prog[this._day] = [{ t: temp, e: 1440 }];
+      this._sel = 0;
+      return this._changed();
+    }
     const day = this._prog[this._day];
     let best = 0, bl = -1, s = 0;
     day.forEach((x, i) => { if (x.e - s > bl) { bl = x.e - s; best = i; } s = x.e; });
@@ -1836,7 +1847,10 @@ class MaxWeekProfileCard extends HTMLElement {
           hints[d] = [...r.hints[d], ...(simple.hints[d] || []).filter((h) => h.startsWith("✋"))];
         }
       } else {
-        for (const d of targets) { prog[d] = simple.prog[d]; hints[d] = simple.hints[d] || []; }
+        for (const d of targets) {
+          if (simple.prog[d].length) prog[d] = simple.prog[d];   // neither a wish nor a programme: the day stays missing
+          hints[d] = simple.hints[d] || [];
+        }
       }
       this._st.dev.prog = prog;
       this._pred = pred;

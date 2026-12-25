@@ -202,19 +202,56 @@ describe("states of the entity", () => {
     assert.equal(ui.draft("wednesday"), WORK);
     assert.equal(ui.sendLabel(), "Send (Wed)");
   });
-  test("+ Section works on a missing day", { todo: "TypeError in _addLongest, the button does nothing" }, () => {
+  test("+ Section works on a missing day", () => {
     const ui = partial();
     ui.press("[data-add]");
     assert.notEqual(ui.draft("wednesday"), "");
     assert.ok(ui.sendable());
   });
-  test("a missing day is never applied to the other days", { todo: "the dialog preselects the missing day, OK empties the group and Send sends empty programmes (_dlgOk)" }, async () => {
+  test("+ Section on a missing day: the whole day at the eco temperature, then split as usual; only this day is sent", async () => {
+    const ui = partial({ attributes: { eco_temp: 16.5 } });
+    ui.press("[data-add]");
+    assert.deepEqual(ui.table(), ["00:00–24:00 16.5"]);
+    ui.press("[data-add]");
+    assert.equal(ui.draft("wednesday"), "16.5,12:00,17.5");
+    await ui.send();
+    assert.deepEqual(ui.calls.map((c) => c.data.value), ["16.5,12:00,17.5"]);
+  });
+  test("+ Section on a missing day without an allowed temperature: explained", () => {
+    const ui = partial({ config: { forbidden: [[0, 40]] } });
+    ui.press("[data-add]");
+    assert.match(ui.text(".msg"), /^No allowed temperature/);
+    assert.equal(ui.draft("wednesday"), "");
+  });
+  test("a whole group is missing: + Section fills all its days", () => {
+    const { saturday, sunday, ...rest } = week(), ui = mount({ programme: rest });
+    ui.group("we"); ui.press("[data-add]");
+    assert.equal(ui.sendLabel(), "Send (Sat Sun)");
+  });
+  test("a missing day is never applied to the other days", async () => {
     const ui = partial();
     ui.group("wd");
+    assert.deepEqual(ui.all(".dlg-pick option").map((o) => o.value), ["monday", "tuesday", "thursday", "friday"]);
     if (!ui.one('[data-dlg="ok"]').disabled) ui.press('[data-dlg="ok"]');
     assert.equal(ui.draft("monday"), WORK);
     if (ui.sendable()) await ui.send();
     for (const c of ui.calls) assert.notEqual(c.data.value, "", c.data.entity_id);
+  });
+  test("most days are missing: the dialog still starts with a day that exists", () => {
+    const { monday, sunday } = week(), ui = mount({ programme: { monday, sunday } });
+    ui.group("all");
+    assert.equal(ui.one(".dlg-pick").value, "monday");
+    ui.press('[data-dlg="ok"]');
+    assert.equal(ui.sendLabel(), "Send (Tue Wed Thu Fri Sat Sun)");
+    assert.equal(ui.draft("sunday"), WORK);
+  });
+  test("the day chosen in the dialog is removed meanwhile: the dialog closes, nothing changes", () => {
+    const ui = mount({ programme: week({ thursday: "20" }) });
+    ui.group("wd");
+    const { wednesday, ...rest } = week({ thursday: "20" });
+    ui.update({ [ENTITY]: climate(rest) });
+    assert.ok(!ui.shown(".dlg") && !ui.sendable());
+    assert.equal(ui.draft("monday"), WORK);
   });
 });
 

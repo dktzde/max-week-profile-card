@@ -121,3 +121,13 @@ test("the button shows a proposal for the days of the group and sends nothing", 
   assert.equal(ui.draft("monday"), WORK);
   assert.ok(!ui.shown(".hints"));
 });
+
+test("a day without a wish and without a programme stays missing, no thermostat gets an empty one", async () => {
+  const WISH = "sensor.test_wish", SECOND = "climate.test_second";
+  const { wednesday, ...rest } = flat(WORK);
+  const ui = mount({ config: { wish_script: "script.test_wish", wish_entity: WISH, sync_entities: [SECOND] }, onHistory: () => ({}),
+    states: { [ENTITY]: climate(rest), [SECOND]: climate(flat(WORK), { device_rf_address: "00BB22" }), [WISH]: { state: "ok", attributes: { wunsch: { [RF]: rest } } } } });
+  ui.press('[data-act="calc"]'); await settle();
+  assert.equal(ui.text(".msg"), "No difference to the thermostat programme");
+  assert.ok(!ui.sendable());
+});
