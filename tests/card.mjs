@@ -8,7 +8,7 @@ import { HTMLElement } from "./dom.mjs";
 const FILE = new URL("../max-week-profile-card.js", import.meta.url);
 const SCRIPT = new vm.Script(readFileSync(FILE, "utf8"), { filename: "max-week-profile-card.js" });
 // internal names of the card used by the tests (top-level constants of a script are visible to later scripts)
-const NAMES = ["VERSION", "DAYS", "GROUPS", "I18N", "HIST", "esc", "setLang", "toMin", "toHHMM", "fmtT", "parseDay", "parseProgramme", "normalize",
+const NAMES = ["VERSION", "DAYS", "GROUPS", "I18N", "HIST", "esc", "textsOf", "toMin", "toHHMM", "fmtT", "parseDay", "parseProgramme", "normalize",
   "computeProposal", "solveLinear", "nnls", "kesselPhase", "kesselMax", "simulateDay", "dayCost", "buildProg", "modelProposal", "fitRoomModel"];
 
 export const ENTITY = "climate.test_room", RF = "00AA11";

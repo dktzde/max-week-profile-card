@@ -284,12 +284,24 @@ describe("read-only card, header, language", () => {
     assert.equal(mount({ language: "fr" }).sendLabel(), "Send");
     assert.equal(mount({ language: "en", config: { language: "de" } }).sendLabel(), "Senden");
   });
-  test("two cards with different languages keep their own", { todo: "the language is shared by all cards on the page (LANG)" }, () => {
+  test("two cards with different languages keep their own", () => {
     const page = loadCard();
     const german = mount({ page, config: { language: "de", group: "a" } });
     mount({ page, config: { language: "en", group: "b" } });
     german.day("sunday");
     assert.equal(german.sendLabel(), "Senden");
+    german.enter(1, "t", "20.5");
+    assert.equal(german.sendLabel(), "Senden (So)");
+    assert.match(german.text("svg"), /20,5/);
+  });
+  test("two cards with different languages: also messages after sending", async () => {
+    const page = loadCard();
+    let english;
+    const german = mount({ page, config: { language: "de", group: "a" }, onCall: () => english.update() });
+    english = mount({ page, config: { language: "en", group: "b" } });
+    german.day("sunday"); german.enter(1, "t", "20.5");
+    await german.send();
+    assert.equal(german.text(".msg"), "Gesendet: So – Quittung in einigen Sekunden.");
   });
 });
 

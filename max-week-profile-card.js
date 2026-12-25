@@ -237,16 +237,13 @@ const I18N = {
     midDiff: (list) => `00:00 weicht von der letzten Phase ab: ${list} – wird bei der nächsten Änderung dieses Tages angeglichen`,
   },
 };
-let LANG = "en";
-const T = () => I18N[LANG];
-const setLang = (l) => { LANG = String(l || "en").toLowerCase().startsWith("de") ? "de" : "en"; };
-const dayS = (d) => T().days[d];
-const grpN = (g) => T().groups[g];
-const grpLong = (g) => (g === "all" ? T().allDays : grpN(g));
+// texts of a language; every card uses its own (this._t), several cards on one page may differ
+const textsOf = (l) => I18N[String(l || "en").toLowerCase().startsWith("de") ? "de" : "en"];
+const grpLong = (g, t) => (g === "all" ? t.allDays : t.groups[g]);
 
 const toMin = (u) => { const [h, m] = String(u).split(":").map(Number); return h * 60 + m; };
 const toHHMM = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-const fmtT = (t) => (Number.isInteger(t) ? `${t}` : t.toFixed(1)).replace(".", T().dec);
+const fmtT = (v, t) => (Number.isInteger(v) ? `${v}` : v.toFixed(1)).replace(".", t.dec);
 const todayKey = () => DAYS[(new Date().getDay() + 6) % 7];
 const GROUPS = { wd: DAYS.slice(0, 5), we: DAYS.slice(5), all: DAYS };
 
@@ -282,11 +279,11 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 
 // ── EXPERIMENTAL "Calculate setpoints": thermostat programme from wish curve + history (learning step by step) ──
 // inp: { wish, dev (each {day: [{t,e}]}), kessel (boiler programme or null), C: [{ts, ist, soll, prog, mode, preset}],
-//        V: [{ts, v}], now (ms), learnDays, gain, maxShift (min), maxK, min, max, forbidden, step, maxPoints }
+//        V: [{ts, v}], texts (default English), now (ms), learnDays, gain, maxShift (min), maxK, min, max, forbidden, step, maxPoints }
 // ist = actual temperature, soll = setpoint. Result: { prog: {day: [{t,e}]}, hints: {day: [text]}, used: {day: learning days} }
 function computeProposal(inp) {
   const { wish, dev, kessel, C, V, now, learnDays, gain, maxShift, maxK, min, max, forbidden, step, maxPoints } = inp;
-  const L_ = T();
+  const L_ = inp.texts || I18N.en;
   const r5 = (m) => Math.round(m / step) * step;
   const r05 = (t) => Math.round(t * 2) / 2;
   const med = (a) => { const b = a.slice().sort((x, y) => x - y); const n = b.length; return n ? (n % 2 ? b[(n - 1) / 2] : (b[n / 2 - 1] + b[n / 2]) / 2) : null; };
@@ -299,7 +296,7 @@ function computeProposal(inp) {
   const atC = (ts) => { const i = bs(C, ts); return i < 0 ? null : C[i]; };
   const atV = (ts) => { const i = bs(V, ts); return i < 0 ? null : V[i].v; };
   const heats = (d, m) => !kessel || !kessel[d] || valAt(kessel[d], m) > 0;
-  const fmtTemp = (t) => fmtT(t);
+  const fmtTemp = (t) => fmtT(t, L_);
 
   // manual changes: setpoint ≠ programme at that time (auto), or mode "heat" (manual). Boost/window only skipped.
   const marks = C.map((x) => {
@@ -483,9 +480,9 @@ function computeProposal(inp) {
       if (!l.length) return;
       const lo = Math.min(...l.map((x) => x.soll)), hi = Math.max(...l.map((x) => x.soll)), md = med(l.map((x) => x.soll));
       // day, date and time of every manual change
-      const when = l.slice().sort((a, b) => a.ts - b.ts).map((x) => { const t = new Date(x.ts); return `${dayS(x.wd)} ${L_.date(t)} ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")} → ${fmtT(x.soll)} °C`; }).join(", ");
+      const when = l.slice().sort((a, b) => a.ts - b.ts).map((x) => { const t = new Date(x.ts); return `${L_.days[x.wd]} ${L_.date(t)} ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")} → ${fmtT(x.soll, L_)} °C`; }).join(", ");
       const dir = md > W[i].t ? L_.wishLow : md < W[i].t ? L_.wishHigh : "";
-      hints[d].push(L_.hand(toHHMM(ws[i]), toHHMM(W[i].e), l.length, `${fmtT(lo)}${hi !== lo ? `–${fmtT(hi)}` : ""}`, when, dir));
+      hints[d].push(L_.hand(toHHMM(ws[i]), toHHMM(W[i].e), l.length, `${fmtT(lo, L_)}${hi !== lo ? `–${fmtT(hi, L_)}` : ""}`, when, dir));
     });
   }
   return { prog, hints, used };
@@ -760,7 +757,7 @@ function buildProg(W, par, step) {
 // inp as computeProposal + model, days (target days)
 function modelProposal(inp) {
   const { wish, dev, kessel, model, days, gain, maxShift, maxK, min, max, forbidden, step, maxPoints } = inp;
-  const L_ = T();
+  const L_ = inp.texts || I18N.en;
   const tol = inp.overshootTol ?? WARM_TOL, weight = inp.overshootWeight ?? WARM_WEIGHT;
   const r05 = (t) => Math.round(t * 2) / 2, r5 = (m) => Math.round(m / step) * step;
   const okT = (t) => { t = Math.max(min, Math.min(max, r05(t))); for (const [a, b] of forbidden || []) if (t >= a && t <= b) t = b + 0.5; return t; };
@@ -846,7 +843,7 @@ function modelProposal(inp) {
     prog[d] = pr; pred[d] = sim.map((p) => ({ m: p.m, T: p.T }));
     // hints from the simulation
     W.forEach((s, i) => {
-      const lbl = L_.lbl(toHHMM(ws[i]), toHHMM(s.e), fmtT(s.t));
+      const lbl = L_.lbl(toHHMM(ws[i]), toHHMM(s.e), fmtT(s.t, L_));
       const part = sim.filter((p) => p.m >= ws[i] && p.m < s.e);
       if (!part.length) return;
       const cold = part.filter((p) => p.T < s.t - 0.5);
@@ -857,10 +854,10 @@ function modelProposal(inp) {
         const reach = part.find((p) => p.T >= s.t - 0.3);
         H.push(`${lbl}: ${reach ? L_.reached(toHHMM(reach.m)) : L_.notReachedModel}${!heatsAny ? L_.boilerNoHeat : ""}`);
       }
-      if (over.length >= 6) H.push(`${lbl}: ${L_.overshoot(over.length * 5, fmtT(Math.round(Math.max(...over.map((p) => p.T)) * 2) / 2))}`);
-      else if (warmNoHeat > 0.5) H.push(`${lbl}: ${L_.warmerModel(fmtT(Math.round(part.reduce((a, p) => a + p.T, 0) / part.length * 2) / 2))}`);
+      if (over.length >= 6) H.push(`${lbl}: ${L_.overshoot(over.length * 5, fmtT(Math.round(Math.max(...over.map((p) => p.T)) * 2) / 2, L_))}`);
+      else if (warmNoHeat > 0.5) H.push(`${lbl}: ${L_.warmerModel(fmtT(Math.round(part.reduce((a, p) => a + p.T, 0) / part.length * 2) / 2, L_))}`);
       if (i && mix[i].L >= step) H.push(`${lbl}: ${L_.earlier(mix[i].L, toHHMM(ws[i] - mix[i].L))}`);
-      if (Math.abs(mix[i].S - s.t) >= 0.5) H.push(`${lbl}: ${L_.setp(fmtT(mix[i].S), mix[i].H > 0 && mix[i].A !== mix[i].S ? L_.heatPhase(toHHMM(ws[i] + mix[i].H), fmtT(mix[i].A)) : "")}`);
+      if (Math.abs(mix[i].S - s.t) >= 0.5) H.push(`${lbl}: ${L_.setp(fmtT(mix[i].S, L_), mix[i].H > 0 && mix[i].A !== mix[i].S ? L_.heatPhase(toHHMM(ws[i] + mix[i].H), fmtT(mix[i].A, L_)) : "")}`);
     });
     hints[d] = H;
     done.set(key, { prog: pr, hints: H, pred: pred[d] });
@@ -930,7 +927,6 @@ class MaxWeekProfileCard extends HTMLElement {
     const lang = this._config.language || hass.language || (hass.locale && hass.locale.language);
     let changed = lang !== this._lang;
     this._lang = lang;
-    setLang(lang);
     const st = hass.states[this._config.entity];
     const src = st ? st.attributes.programme : undefined;
     const key = JSON.stringify(src === undefined ? null : src) + (this._rf() ? "" : " no address");
@@ -999,7 +995,7 @@ class MaxWeekProfileCard extends HTMLElement {
   }
   // values in the header (duty cycle, actual temperature of a read-only card): update without redrawing the card
   _liveHtml() {
-    const t = T(), c = this._config, h = this._hass;
+    const t = this._t, c = this._config, h = this._hass;
     let out = "";
     if (c.duty_cycle) {
       const st = h && h.states[c.duty_cycle];
@@ -1011,7 +1007,7 @@ class MaxWeekProfileCard extends HTMLElement {
     if (ts) {
       const st = h && h.states[ts.ent];
       const v = st ? Number(st.state) : NaN;
-      out += `<span class="istv">${esc(c.temperature_name || t.actual)} ${Number.isFinite(v) ? fmtT(Math.round(v * 10) / 10) : "–"} °C</span>`;
+      out += `<span class="istv">${esc(c.temperature_name || t.actual)} ${Number.isFinite(v) ? fmtT(Math.round(v * 10) / 10, t) : "–"} °C</span>`;
     }
     return out;
   }
@@ -1030,6 +1026,7 @@ class MaxWeekProfileCard extends HTMLElement {
   }
 
   // ── helpers ───────────────────────────────────────────────────────────────
+  get _t() { return textsOf(this._lang); }
   _rf() {
     const st = this._hass && this._hass.states[this._config.entity];
     return st && st.attributes.device_rf_address ? String(st.attributes.device_rf_address).toUpperCase() : null;
@@ -1086,7 +1083,7 @@ class MaxWeekProfileCard extends HTMLElement {
     this._mode = "dev"; this._sel = null;
     // keep the chosen group, otherwise the group of the day shown (all days are equal)
     if (!GROUPS[this._grp] || !GROUPS[this._grp].includes(this._day)) this._grp = GROUPS.wd.includes(this._day) ? "wd" : "we";
-    this._say(T().startReady);
+    this._say(this._t.startReady);
     this._broadcast(); this._render();
   }
   // discard: back to the device state; without one the draft disappears
@@ -1216,9 +1213,9 @@ class MaxWeekProfileCard extends HTMLElement {
       if (!r.pts.length) continue;
       const d = this._stepPath(r, yv);
       g += `<path class="valve-a${r.old ? " old" : ""}" d="${d}V${yv(0)}H${this._x(r.pts[0].m)}Z"/><path class="valve${r.old ? " old" : ""}" d="${d}"/>`;
-      if (r.old && this._x(r.end) - this._x(r.pts[0].m) > 70) g += `<text class="vax" x="${(this._x(r.pts[0].m) + this._x(r.end)) / 2}" y="${H - PB - 4}" text-anchor="middle">${T().yesterday}</text>`;
+      if (r.old && this._x(r.end) - this._x(r.pts[0].m) > 70) g += `<text class="vax" x="${(this._x(r.pts[0].m) + this._x(r.end)) / 2}" y="${H - PB - 4}" text-anchor="middle">${this._t.yesterday}</text>`;
     }
-    if (!c.valve.length && !(c.temp || []).length) g += `<text class="vax" x="${W - PR - 2}" y="${H - PB - 18}" text-anchor="end">${T().noHistory}</text>`;
+    if (!c.valve.length && !(c.temp || []).length) g += `<text class="vax" x="${W - PR - 2}" y="${H - PB - 18}" text-anchor="end">${this._t.noHistory}</text>`;
     return g;
   }
   // actual temperature as a thin step line on the °C axis (above the setpoint curve)
@@ -1241,11 +1238,11 @@ class MaxWeekProfileCard extends HTMLElement {
   _problems(d) {
     const day = this._prog && this._prog[d];
     if (!day || this._mode === "wun") return [];
-    const p = [];
+    const p = [], t = this._t;
     const n = normalize(day);
-    if (n.length > this._config.max_points) p.push(T().tooManyDay(dayS(d), n.length, this._config.max_points));
-    const bad = n.filter((s) => this._forbidden(s.t)).map((s) => fmtT(s.t));
-    if (bad.length) p.push(T().blocked(dayS(d), bad.join(", ")));
+    if (n.length > this._config.max_points) p.push(t.tooManyDay(t.days[d], n.length, this._config.max_points));
+    const bad = n.filter((s) => this._forbidden(s.t)).map((s) => fmtT(s.t, t));
+    if (bad.length) p.push(t.blocked(t.days[d], bad.join(", ")));
     return p;
   }
   _yRange() {
@@ -1289,17 +1286,17 @@ class MaxWeekProfileCard extends HTMLElement {
     this._render();
   }
   _dlgText() {
-    const v = this._variants(this._dlg.g);
-    if (v[0].length === 1) return T().allDifferent;
-    const odd = v.slice(1).flat().sort((a, b) => DAYS.indexOf(a) - DAYS.indexOf(b)).map((d) => dayS(d));
-    return T().deviate(odd.join(", "), odd.length > 1);
+    const v = this._variants(this._dlg.g), t = this._t;
+    if (v[0].length === 1) return t.allDifferent;
+    const odd = v.slice(1).flat().sort((a, b) => DAYS.indexOf(a) - DAYS.indexOf(b)).map((d) => t.days[d]);
+    return t.deviate(odd.join(", "), odd.length > 1);
   }
   _dlgOk() {
-    const { g, pick } = this._dlg;
+    const { g, pick } = this._dlg, t = this._t;
     const src = this._prog[pick];
     for (const d of GROUPS[g]) this._prog[d] = clone(src);
     this._dlg = null; this._grp = g; this._day = pick;
-    this._say(T().applied(dayS(pick), grpLong(g)));
+    this._say(t.applied(t.days[pick], grpLong(g, t)));
     this._broadcast(); this._render();
   }
   _dlgCancel() { this._day = this._dlg.back; this._dlg = null; this._render(); }
@@ -1310,13 +1307,13 @@ class MaxWeekProfileCard extends HTMLElement {
     if (!this._link() || !this._prog) return "";
     const days = DAYS.filter((d) => { const x = this._prog[d]; return x && x.length > 1 && x[0].t !== x[x.length - 1].t; });
     if (!days.length) return "";
-    const lab = [];
-    if (days.length === DAYS.length) lab.push(grpN("all"));
+    const lab = [], t = this._t;
+    if (days.length === DAYS.length) lab.push(t.groups.all);
     else for (const g of ["wd", "we"]) {
-      if (GROUPS[g].every((d) => days.includes(d))) lab.push(grpN(g));
-      else GROUPS[g].filter((d) => days.includes(d)).forEach((d) => lab.push(dayS(d)));
+      if (GROUPS[g].every((d) => days.includes(d))) lab.push(t.groups[g]);
+      else GROUPS[g].filter((d) => days.includes(d)).forEach((d) => lab.push(t.days[d]));
     }
-    return `<div class="sync">${T().midDiff(lab.join(", "))}</div>`;
+    return `<div class="sync">${t.midDiff(lab.join(", "))}</div>`;
   }
 
   // ── drawing ───────────────────────────────────────────────────────────────
@@ -1324,7 +1321,7 @@ class MaxWeekProfileCard extends HTMLElement {
     if (!this._config) return;
     this._built = true;
     this._startShown = this._startKey();
-    const t = T();
+    const t = this._t;
     const ro = this._config.readonly;
     const dirty = this._dirtyDays();
     const title = this._config.title ?? (this._hass && this._hass.states[this._config.entity]
@@ -1340,19 +1337,19 @@ class MaxWeekProfileCard extends HTMLElement {
     // the day chosen in the dialog was removed meanwhile (new device state)
     if (this._dlg && !this._filled(this._dlg.pick)) { this._day = this._dlg.back; this._dlg = null; }
     const inGrp = (d) => grp && GROUPS[grp].includes(d);
-    const gtabs = Object.keys(GROUPS).map((g) => `<button class="gtab${grp === g ? " on" : ""}${GROUPS[g].some((d) => dirty.includes(d)) ? " dirty" : ""}" data-grp="${g}">${grpN(g)}</button>`).join("");
-    const tabs = DAYS.map((d) => `<button class="tab${!grp && d === this._day ? " on" : ""}${inGrp(d) ? " in" : ""}${dirty.includes(d) ? " dirty" : ""}${d === todayKey() ? " today" : ""}" data-day="${d}">${dayS(d)}</button>`).join("");
+    const gtabs = Object.keys(GROUPS).map((g) => `<button class="gtab${grp === g ? " on" : ""}${GROUPS[g].some((d) => dirty.includes(d)) ? " dirty" : ""}" data-grp="${g}">${t.groups[g]}</button>`).join("");
+    const tabs = DAYS.map((d) => `<button class="tab${!grp && d === this._day ? " on" : ""}${inGrp(d) ? " in" : ""}${dirty.includes(d) ? " dirty" : ""}${d === todayKey() ? " today" : ""}" data-day="${d}">${t.days[d]}</button>`).join("");
     const dlg = this._dlg ? `
       <div class="dlg-back"><div class="dlg">
         <div>${this._dlgText()}</div>
-        <div>${t.dlgQ(grpLong(this._dlg.g))}</div>
-        <select class="dlg-pick">${GROUPS[this._dlg.g].filter((d) => this._filled(d)).map((d) => `<option value="${d}"${d === this._dlg.pick ? " selected" : ""}>${dayS(d)}</option>`).join("")}</select>
+        <div>${t.dlgQ(grpLong(this._dlg.g, t))}</div>
+        <select class="dlg-pick">${GROUPS[this._dlg.g].filter((d) => this._filled(d)).map((d) => `<option value="${d}"${d === this._dlg.pick ? " selected" : ""}>${t.days[d]}</option>`).join("")}</select>
         <div class="dlg-btn"><button data-dlg="cancel">${t.cancel}</button><button class="primary" data-dlg="ok">${t.apply}</button></div>
       </div></div>` : "";
     const problems = ro ? [] : DAYS.flatMap((d) => this._problems(d));
     const syncDiff = this._mode === "dev" ? this._syncDiff() : {};
     const syncInfo = this._syncEntities().length
-      ? `<div class="sync">${t.syncInfo(1 + this._syncEntities().length, [this._config.entity, ...this._syncEntities()].map((e) => esc(this._shortName(e))).join(", "))}${Object.keys(syncDiff).length ? t.syncDiff(Object.entries(syncDiff).map(([e, ds]) => `${esc(this._shortName(e))} ${ds.map((d) => dayS(d)).join(" ")}`).join(", ")) : ""}</div>` : "";
+      ? `<div class="sync">${t.syncInfo(1 + this._syncEntities().length, [this._config.entity, ...this._syncEntities()].map((e) => esc(this._shortName(e))).join(", "))}${Object.keys(syncDiff).length ? t.syncDiff(Object.entries(syncDiff).map(([e, ds]) => `${esc(this._shortName(e))} ${ds.map((d) => t.days[d]).join(" ")}`).join(", ")) : ""}</div>` : "";
     // the table of sections stays in place across redraws: replacing it would take the focus from the field being
     // edited (on phones the keyboard closes, Tab/Next cannot reach the next field and the layout jumps)
     if (!this.shadowRoot.querySelector("ha-card > table.rows")) {
@@ -1370,18 +1367,18 @@ class MaxWeekProfileCard extends HTMLElement {
         ${this._prog ? `<div class="chart"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet"></svg></div>`
           : this._canStart()
             ? `<div class="empty">${t.startInfo}<br>${this._startTemp() === null ? t.startNone
-              : `<button class="primary" data-act="start">${t.startBtn(fmtT(this._startTemp()))}</button>`}</div>`
+              : `<button class="primary" data-act="start">${t.startBtn(fmtT(this._startTemp(), t))}</button>`}</div>`
             : `<div class="empty">${t.empty}</div>`}
         ${ro || !this._prog ? "" : `
           <div class="hint">${t.help}${this._link() ? t.midHelp : ""}</div>
           <div class="tools">
-            <span class="copy">${this._histAvailable() ? `<button class="vtog${this._vOn ? " on" : ""}" data-act="valve" title="${t.valveTitle}">${t.valve}</button> ` : ""}${grp ? t.appliesTo(grpLong(grp)) : t.only(dayS(this._day))}</span>
+            <span class="copy">${this._histAvailable() ? `<button class="vtog${this._vOn ? " on" : ""}" data-act="valve" title="${t.valveTitle}">${t.valve}</button> ` : ""}${grp ? t.appliesTo(grpLong(grp, t)) : t.only(t.days[this._day])}</span>
             <span class="send">
               ${this._wishOn() ? `<button data-act="calc" ${this._busy ? "disabled" : ""} title="${t.calcTitle(this._config.learn_days)}">${t.calc}</button>` : ""}
               <button data-act="reset" ${dirty.length && !this._busy ? "" : "disabled"}>${t.discard}</button>
               ${this._mode === "wun"
                 ? `<button class="primary" data-act="savewish" ${(dirty.length || !this._wunSaved) && !this._busy ? "" : "disabled"}>${t.saveWish}</button>`
-                : `<button class="primary" data-act="send" ${(dirty.length || Object.keys(syncDiff).length) && !problems.length && !this._busy ? "" : "disabled"}>${t.send}${dirty.length ? ` (${dirty.map((d) => dayS(d)).join(" ")})` : Object.keys(syncDiff).length ? ` (${t.align})` : ""}</button>`}
+                : `<button class="primary" data-act="send" ${(dirty.length || Object.keys(syncDiff).length) && !problems.length && !this._busy ? "" : "disabled"}>${t.send}${dirty.length ? ` (${dirty.map((d) => t.days[d]).join(" ")})` : Object.keys(syncDiff).length ? ` (${t.align})` : ""}</button>`}
             </span>
           </div>
           <div class="msg${this._msgErr || problems.length ? " err" : ""}">${esc(problems.length ? problems.join(" · ") : this._msg)}</div>
@@ -1454,7 +1451,7 @@ class MaxWeekProfileCard extends HTMLElement {
       const x1 = this._x(start), x2 = this._x(s.e), y = this._y(s.t);
       const bad = !ro && this._forbidden(s.t);
       if (bad) g += `<line class="bad" x1="${x1}" x2="${x2}" y1="${y}" y2="${y}"/>`;
-      if (x2 - x1 > 38) g += `<text class="tl" x="${(x1 + x2) / 2}" y="${y - 8}" text-anchor="middle">${fmtT(s.t)}</text>`;
+      if (x2 - x1 > 38) g += `<text class="tl" x="${(x1 + x2) / 2}" y="${y - 8}" text-anchor="middle">${fmtT(s.t, this._t)}</text>`;
       if (i < day.length - 1) {
         // times at the top: if the previous one is too close, one row higher (otherwise "06:00" and "07:00" overlap)
         const row = this._lastEdgeX !== undefined && x2 - this._lastEdgeX < 64 && !this._lastEdgeHigh;
@@ -1507,7 +1504,7 @@ class MaxWeekProfileCard extends HTMLElement {
   _renderRows() {
     const tb = this.shadowRoot.querySelector(".rows");
     if (!tb) return;
-    const t = T();
+    const t = this._t;
     const day = this._prog[this._day] || [];
     const { min, max } = this._limits();
     let start = 0;
@@ -1657,7 +1654,7 @@ class MaxWeekProfileCard extends HTMLElement {
     if (!this._filled(this._day)) {
       // missing day: one section for the whole day, as in the start programme
       const temp = this._startTemp();
-      if (temp === null) return this._say(T().startNone, true);
+      if (temp === null) return this._say(this._t.startNone, true);
       this._prog[this._day] = [{ t: temp, e: 1440 }];
       this._sel = 0;
       return this._changed();
@@ -1750,7 +1747,7 @@ class MaxWeekProfileCard extends HTMLElement {
   // acknowledgement per day sent: ⏳ waiting, ✓ confirmed (time), ✗ not acknowledged
   _ackHtml() {
     if (!this._sent || this._config.readonly) return "";
-    const t = T();
+    const t = this._t;
     const per = this._sent.per || {};
     const ents = Object.keys(per);
     const stat = (e) => { const st = this._hass && this._hass.states[e]; return st && st.attributes.programme_status; };
@@ -1766,13 +1763,13 @@ class MaxWeekProfileCard extends HTMLElement {
       const bad = res.filter((r) => r.x && r.x.state === "not_acknowledged");
       const none = res.filter((r) => !r.x);
       if (ok.length !== res.length) allOk = false;
-      if (bad.length) return `<span class="ack-bad">${t.ackBad(dayS(d), multi ? bad.map((r) => esc(this._shortName(r.e))).join(", ") + " " : "")}</span>`;
+      if (bad.length) return `<span class="ack-bad">${t.ackBad(t.days[d], multi ? bad.map((r) => esc(this._shortName(r.e))).join(", ") + " " : "")}</span>`;
       if (ok.length === res.length) {
         const tm = this._timeStr(new Date(Math.max(...ok.map((r) => Date.parse(r.x.at)))));
-        return `<span class="ack-ok">✓ ${dayS(d)}${multi ? ` ${ok.length}/${res.length}` : ""} ${tm}</span>`;
+        return `<span class="ack-ok">✓ ${t.days[d]}${multi ? ` ${ok.length}/${res.length}` : ""} ${tm}</span>`;
       }
-      if (old && none.length === res.length) return `<span class="ack-n">${t.ackNone(dayS(d))}</span>`;
-      return `<span class="ack-w">⏳ ${dayS(d)}${multi ? ` ${ok.length}/${res.length}` : t.waiting}</span>`;
+      if (old && none.length === res.length) return `<span class="ack-n">${t.ackNone(t.days[d])}</span>`;
+      return `<span class="ack-w">⏳ ${t.days[d]}${multi ? ` ${ok.length}/${res.length}` : t.waiting}</span>`;
     });
     return `<div class="ack">${allOk ? t.confirmed(multi) : t.ackHead}${items.join(" ")}</div>`;
   }
@@ -1780,16 +1777,16 @@ class MaxWeekProfileCard extends HTMLElement {
   // ── EXPERIMENTAL: calculate setpoints / save wish ─────────────────────────
   _hintsHtml() {
     if (!this._hints) return "";
-    const t = T();
+    const t = this._t;
     const days = this._grp && this._grp !== "auto" ? GROUPS[this._grp] : [this._day];
     const d = days.includes(this._day) ? this._day : days[0];
     if (this._hints.days && !this._hints.days.includes(d)) return "";
     const h = this._hints.hints[d] || [];
     const m = this._hints.model;
     const mdl = m && m.ok
-      ? t.model(m.n, t.variants[m.variant] ?? m.variant, !!m.gam, fmtT(Math.round(m.mae * 10) / 10), m.a[0] > 0 && m.a[3] !== m.a[0] ? Math.round(m.a[3] / m.a[0] * 100) : null)
+      ? t.model(m.n, t.variants[m.variant] ?? m.variant, !!m.gam, fmtT(Math.round(m.mae * 10) / 10, t), m.a[0] > 0 && m.a[3] !== m.a[0] ? Math.round(m.a[3] / m.a[0] * 100) : null)
       : m ? t.modelFew(m.n) : t.modelNone;
-    return `<div class="hints"><div class="hh">${t.calcHead(this._hints.at, dayS(d), this._hints.used[d] || 0, this._grp && this._grp !== "auto" ? grpN(this._grp) : "")}</div>
+    return `<div class="hints"><div class="hh">${t.calcHead(this._hints.at, t.days[d], this._hints.used[d] || 0, this._grp && this._grp !== "auto" ? t.groups[this._grp] : "")}</div>
       <div class="mdl">${mdl}</div>
       ${h.length ? `<ul>${h.map((x) => `<li>${x}</li>`).join("")}</ul>` : `<div>${t.noHints}</div>`}</div>`;
   }
@@ -1800,7 +1797,7 @@ class MaxWeekProfileCard extends HTMLElement {
   }
   async _calc() {
     if (!this._st.wun.prog) return;
-    const t = T();
+    const t = this._t;
     // save the wish first (unsaved or changed) – every further press calculates against the same wish
     if (!this._wunSaved || this._dirtyOf("wun").length) { await this._saveWish(); if (!this._wunSaved || this._dirtyOf("wun").length) return; }
     this._busy = true; this._say(t.calcLoad); this._render();
@@ -1824,7 +1821,7 @@ class MaxWeekProfileCard extends HTMLElement {
       // calculate and change only the selected days (group or single day)
       const grp = this._grp && this._grp !== "auto" ? this._grp : null;
       const targets = grp ? GROUPS[grp] : [this._day];
-      const base = { wish: this._st.wun.prog, dev: this._st.dev.prog || this._st.dev.orig, kessel, gain: this._config.gain,
+      const base = { texts: t, wish: this._st.wun.prog, dev: this._st.dev.prog || this._st.dev.orig, kessel, gain: this._config.gain,
         maxShift: this._config.max_shift, maxK: this._config.max_k, min, max, forbidden: this._config.forbidden,
         step: this._config.step_minutes, maxPoints: this._config.max_points,
         overshootTol: this._config.overshoot_tol, overshootWeight: this._config.overshoot_weight };
@@ -1860,14 +1857,14 @@ class MaxWeekProfileCard extends HTMLElement {
       this._mode = "dev"; this._sel = null;
       this._busy = false;
       const ch = this._dirtyOf("dev");
-      this._say(ch.length ? t.proposal(ch.map((d) => dayS(d)).join(" ")) : t.noDiff);
+      this._say(ch.length ? t.proposal(ch.map((d) => t.days[d]).join(" ")) : t.noDiff);
       this._render();
     } catch (e) {
       this._busy = false; this._say(t.calcErr(e && e.message ? e.message : e), true); this._render();
     }
   }
   async _saveWish() {
-    const t = T();
+    const t = this._t;
     const rf = this._rf();
     if (!rf) return this._say(t.rfUnknown, true);
     const programm = {};
@@ -1896,7 +1893,7 @@ class MaxWeekProfileCard extends HTMLElement {
 
   // ── sending ───────────────────────────────────────────────────────────────
   async _send() {
-    const t = T();
+    const t = this._t;
     const dirty = this._dirtyDays();
     const diff = this._syncDiff();
     const target = clone(this._st.dev.prog);   // new states and edits while sending must not change what is sent
@@ -1934,7 +1931,7 @@ class MaxWeekProfileCard extends HTMLElement {
       clearTimeout(this._sentTimer);
       this._sentTimer = setTimeout(() => this._render(), 15000);   // detect "not sent (unchanged)"
       const all = [...new Set(Object.values(per).flat())].sort((a, b) => DAYS.indexOf(a) - DAYS.indexOf(b));
-      this._say(t.sent(all.map((d) => dayS(d)).join(" "), plan.length));
+      this._say(t.sent(all.map((d) => t.days[d]).join(" "), plan.length));
       this._render();
     } catch (e) {
       this._busy = false;
