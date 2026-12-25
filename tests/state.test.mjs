@@ -114,8 +114,34 @@ describe("states of the entity", () => {
     ui.day("sunday"); ui.enter(1, "t", "20");
     ui.update({ [ENTITY]: unavailable() });
     assert.equal(ui.draft("sunday"), "17,08:00,20,23:00,17");
+    assert.equal(ui.sendLabel(), "Send (Sun)");
     ui.update({ [ENTITY]: climate(week()) });
     assert.equal(ui.sendLabel(), "Send (Sun)");
+  });
+  test("after an outage the days not edited follow the thermostat", () => {
+    const ui = mount();
+    ui.day("sunday"); ui.enter(1, "t", "20");
+    ui.update({ [ENTITY]: unavailable() });
+    ui.update({ [ENTITY]: climate(week({ monday: "19" })) });
+    assert.equal(ui.draft("monday"), "19");
+    assert.equal(ui.sendLabel(), "Send (Sun)");
+  });
+  test("discarding during an outage shows the note, afterwards the programme", () => {
+    const ui = mount();
+    ui.day("sunday"); ui.enter(1, "t", "20");
+    ui.update({ [ENTITY]: unavailable() });
+    ui.discard();
+    assert.ok(!ui.shown("svg"));
+    ui.update({ [ENTITY]: climate(week()) });
+    assert.equal(ui.draft("sunday"), FREE);
+    assert.ok(!ui.sendable());
+  });
+  test("the thermostat forgets its programme: only the edited day is left as a draft", () => {
+    const ui = mount();
+    ui.day("sunday"); ui.enter(1, "t", "20");
+    ui.update({ [ENTITY]: climate() });
+    assert.equal(ui.sendLabel(), "Send (Sun)");
+    assert.equal(ui.draft("monday"), "");
   });
   test("a new programme from the thermostat is shown if nothing was edited", () => {
     const ui = mount();
@@ -123,13 +149,35 @@ describe("states of the entity", () => {
     assert.equal(ui.draft("wednesday"), "20");
     assert.ok(!ui.sendable());
   });
-  test("a day changed elsewhere is not overwritten by the draft of another day", { todo: "the old values of that day count as a change and are sent (set hass)" }, async () => {
+  test("a day changed elsewhere is not overwritten by the draft of another day", async () => {
     const ui = mount();
     ui.day("monday"); ui.enter(1, "t", "22");
     ui.update({ [ENTITY]: climate(week({ sunday: "19" })) });
     assert.equal(ui.draft("monday"), "17,06:00,22,22:00,17");
     assert.equal(ui.sendLabel(), "Send (Mon)");
     assert.equal(ui.draft("sunday"), "19");
+    ui.discard();
+    assert.equal(ui.draft("monday"), WORK);
+    assert.equal(ui.draft("sunday"), "19", "discarding brings back the newest programme");
+  });
+  test("the edited day changed elsewhere: the draft stays; if both are equal nothing is left to send", () => {
+    const ui = mount();
+    ui.day("monday"); ui.enter(1, "t", "22");
+    ui.update({ [ENTITY]: climate(week({ monday: "19" })) });
+    assert.equal(ui.draft("monday"), "17,06:00,22,22:00,17");
+    assert.equal(ui.sendLabel(), "Send (Mon)");
+    ui.update({ [ENTITY]: climate(week({ monday: "17,06:00,22,22:00,17" })) });
+    assert.ok(!ui.sendable());
+  });
+  test("a group of which one day changed elsewhere: only the edited days are sent, the day alone is shown", () => {
+    const ui = mount({ programme: week({ thursday: "17,06:00,22,22:00,17" }) });
+    ui.group("wd");
+    const pick = ui.one(".dlg-pick");
+    pick.value = "thursday"; pick.fire("change"); ui.press('[data-dlg="ok"]');
+    ui.update({ [ENTITY]: climate(week({ thursday: "19" })) });
+    assert.equal(ui.draft("thursday"), "19");
+    assert.equal(ui.sendLabel(), "Send (Mon Tue Wed Fri)");
+    assert.ok(!ui.one('[data-grp="wd"]').classes.includes("on"));
   });
   test("other changes do not redraw the card", () => {
     const ui = mount();
@@ -283,6 +331,52 @@ describe("wish curve (experimental)", () => {
     assert.deepEqual(ui.calls[0].data.programm.monday, slots("17,06:00,22,22:00,17"));
     assert.match(ui.text(".msg"), /^Wish saved/);
     assert.ok(ui.one('[data-act="savewish"]').disabled);
+  });
+  const wish = (stored) => ({ [WISH]: { state: "ok", attributes: { wunsch: { [RF]: stored } } } });
+  const HOT = "17,06:00,22,22:00,17";
+  test("a wish changed elsewhere does not touch the edited day and is not overwritten", () => {
+    const ui = mount(options(week()));
+    ui.press('[data-mode="wun"]'); ui.day("monday"); ui.enter(1, "t", "22");
+    ui.update(wish(week({ sunday: "19" })));
+    assert.equal(ui.draft("monday"), HOT);
+    assert.equal(ui.draft("sunday"), "19");
+    ui.discard();
+    assert.equal(ui.draft("monday"), WORK);
+  });
+  test("without a saved wish the days not edited follow the thermostat", () => {
+    const ui = mount(options());
+    ui.press('[data-mode="wun"]'); ui.day("monday"); ui.enter(1, "t", "22");
+    ui.update({ [ENTITY]: climate(week({ monday: "18", sunday: "19" })) });
+    assert.equal(ui.draft("monday"), HOT);
+    assert.equal(ui.draft("sunday"), "19");
+  });
+  for (const [name, gone] of [["thermostat", { [ENTITY]: unavailable() }], ["wish_entity", { [WISH]: { state: "unavailable", attributes: {} } }]]) {
+    test(`an outage of the ${name} keeps the draft of the wish and the saved wish`, () => {
+      const saved = week({ sunday: "20" }), ui = mount(options(saved));
+      ui.press('[data-mode="wun"]'); ui.day("monday"); ui.enter(1, "t", "22");
+      const check = () => { assert.equal(ui.draft("monday"), HOT); assert.equal(ui.draft("sunday"), "20"); assert.deepEqual(plain(ui.card._dirtyDays()), ["monday"]); };
+      ui.update(gone); check();
+      ui.update({ [ENTITY]: climate(week()), ...wish(saved) }); check();
+    });
+  }
+  test("a draft for the thermostat and a saved wish both survive an outage", () => {
+    const ui = mount(options(week({ sunday: "20" })));
+    ui.day("monday"); ui.enter(1, "t", "22");
+    ui.update({ [ENTITY]: unavailable() });
+    ui.press('[data-mode="wun"]');
+    assert.equal(ui.draft("sunday"), "20");
+    ui.press('[data-mode="dev"]');
+    assert.equal(ui.sendLabel(), "Send (Mon)");
+  });
+  test("an edit made while the wish is being saved is still unsaved afterwards", async () => {
+    let done;
+    const ui = mount({ ...options(week()), onCall: (u, c) => new Promise((r) => { done = () => { u.update(wish(c.data.programm)); r(); }; }) });
+    ui.press('[data-mode="wun"]'); ui.day("monday"); ui.enter(1, "t", "22");
+    ui.press('[data-act="savewish"]'); await settle();
+    ui.day("sunday"); ui.enter(1, "t", "20");
+    done(); await settle();
+    assert.deepEqual(plain(ui.card._dirtyDays()), ["sunday"]);
+    assert.ok(!ui.one('[data-act="savewish"]').disabled);
   });
   test("a wish that does not arrive is reported and can be saved again", async () => {
     const ui = mount(options());
