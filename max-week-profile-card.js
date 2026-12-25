@@ -1022,14 +1022,20 @@ class MaxWeekProfileCard extends HTMLElement {
     const open = {}, back = {}, wait = this._wait[w];
     let done = false;
     for (const [d, f] of Object.entries(wait)) {
-      const s = status[d], acked = !!s && s.state === "acknowledged" && s.at !== f.at;
+      const s = status[d], news = !!s && s.at !== f.at, acked = news && s.state === "acknowledged";
       const k = now && now[d] ? dayKey(now[d]) : "", same = k === dayKey(f.day);
-      if (same && w === "dev" && !acked) { f.seen = true; continue; }
-      if (same || (!k && acked) || (f.seen && !f.before.includes(k))) {
+      // equal without news although an earlier transfer is not reported yet: may still be the state before both
+      const old = same && w === "dev" && !news && f.before.length > 0;
+      if (same && w === "dev" && !acked && !old) { f.seen = true; continue; }
+      if ((same && !old) || (!k && acked) || (f.seen && !same && !f.before.includes(k))) {
         if (!k && !acked) back[d] = f.day;
         delete wait[d];                 // arrived, removed or changed elsewhere
         done = true;
-      } else { f.seen = false; open[d] = f.day; }
+      } else {
+        // removed before the card saw it, maybe while it was unavailable; keep waiting, it could have been an earlier transfer
+        if (!k && news && s.state === "not_acknowledged") { back[d] = f.day; f.at = s.at; done = true; }
+        f.seen = false; open[d] = f.day;
+      }
     }
     return { open, back, done };
   }

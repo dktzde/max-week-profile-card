@@ -261,6 +261,26 @@ describe("acknowledgement", () => {
     report(ui, "not_acknowledged", NOW + 7000, without("wednesday"));
     assert.equal(ui.draft("wednesday"), WORK);
   });
+  test("put back and sent again, then changed elsewhere before the first report: not acknowledged, the day is a draft", async () => {
+    const ui = await sent();
+    ui.enter(1, "t", "21"); await ui.send();
+    ui.update({ [ENTITY]: climate(week({ sunday: "19" })) });
+    ui.update({ [ENTITY]: climate(week({ sunday: "19", wednesday: "19" })) });
+    report(ui, "pending", NOW + 6000, week());
+    report(ui, "not_acknowledged", NOW + 7000, without("wednesday"));
+    assert.equal(ui.draft("wednesday"), WORK);
+  });
+  test("put back, sent again and not acknowledged during an outage: the day is a draft again", async () => {
+    const ui = await sent();
+    ui.enter(1, "t", "21"); await ui.send();
+    ui.update({ [ENTITY]: unavailable() });
+    report(ui, "not_acknowledged", NOW + 5000, without("wednesday"));
+    assert.equal(ui.draft("wednesday"), WORK);
+    assert.equal(ui.sendLabel(), "Send (Wed)");
+    ui.discard();
+    report(ui, "not_acknowledged", NOW + 5000, without("wednesday", { sunday: "19" }));
+    assert.ok(!ui.sendable(), "discarded once is enough");
+  });
   test("discarding right after sending: the card follows the thermostat", async () => {
     const ui = await sent();
     ui.discard();
