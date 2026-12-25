@@ -955,7 +955,7 @@ class MaxWeekProfileCard extends HTMLElement {
       const wk = JSON.stringify(raw || null) + "|" + this._srcKey;
       const from = parseProgramme(raw) || (this._known ? this._st.dev.orig : null);
       // thermostat or wish_entity unavailable: a draft and a saved wish stay as they are
-      const keep = from ? rf && this._wunSaved && !all : this._st.dev.prog || this._dirtyOf("wun").length;
+      const keep = (this._wunSaved && !(rf && all)) || (!(rf && from) && this._dirtyOf("wun").length) || (!from && this._st.dev.prog);
       if (wk !== this._wunKey && !keep) {
         this._wunKey = wk;
         this._wunSaved = !!raw;

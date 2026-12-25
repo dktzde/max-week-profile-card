@@ -438,6 +438,14 @@ describe("wish curve (experimental)", () => {
     assert.equal(ui.draft("monday"), WORK);
     assert.deepEqual(plain(ui.card._dirtyDays()), ["monday"]);
   });
+  test("the saved wish stays while the thermostat is unavailable, also without a draft", () => {
+    const ui = mount(options(week({ sunday: "20" })));
+    ui.press('[data-mode="wun"]');
+    ui.update({ [ENTITY]: unavailable() });
+    assert.equal(ui.draft("sunday"), "20");
+    ui.update({ [ENTITY]: climate(week()), ...wish(week({ sunday: "18" })) });
+    assert.equal(ui.draft("sunday"), "18");
+  });
   test("a wish that does not arrive is reported and can be saved again", async () => {
     const ui = mount(options());
     ui.press('[data-mode="wun"]'); ui.enter(1, "t", "22");
