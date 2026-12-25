@@ -122,6 +122,22 @@ test("the button shows a proposal for the days of the group and sends nothing", 
   assert.ok(!ui.shown(".hints"));
 });
 
+test("a thermostat without a programme: the proposal from the saved wish is a draft and can be sent", async () => {
+  const WISH = "sensor.test_wish";
+  const states = { [ENTITY]: climate(), [WISH]: { state: "ok", attributes: { wunsch: { [RF]: flat(WORK) } } } };
+  const ui = mount({ config: { wish_script: "script.test_wish", wish_entity: WISH }, onHistory: () => ({}), states });
+  ui.press('[data-mode="wun"]'); ui.press('[data-act="calc"]'); await settle();
+  assert.equal(ui.text(".msg"), "Proposal for Mon Tue Wed Thu Fri (yellow, not sent yet) – check it, then Send");
+  assert.equal(ui.sendLabel(), "Send (Mon Tue Wed Thu Fri)");
+  ui.discard();
+  assert.ok(ui.shown('[data-act="start"]'));
+  ui.press('[data-mode="wun"]');
+  assert.equal(ui.draft("sunday"), WORK, "the saved wish stays");
+  ui.press('[data-act="calc"]'); await settle();
+  await ui.send();
+  assert.deepEqual(ui.calls.map((c) => c.data.value), Array(5).fill(WORK));
+});
+
 test("a day without a wish and without a programme stays missing, no thermostat gets an empty one", async () => {
   const WISH = "sensor.test_wish", SECOND = "climate.test_second";
   const { wednesday, ...rest } = flat(WORK);

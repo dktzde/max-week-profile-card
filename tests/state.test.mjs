@@ -443,6 +443,8 @@ describe("wish curve (experimental)", () => {
     ui.press('[data-mode="wun"]');
     ui.update({ [ENTITY]: unavailable() });
     assert.equal(ui.draft("sunday"), "20");
+    ui.press('[data-act="calc"]');
+    assert.equal(ui.text(".msg"), "RF address unknown");
     ui.update({ [ENTITY]: climate(week()), ...wish(week({ sunday: "18" })) });
     assert.equal(ui.draft("sunday"), "18");
   });

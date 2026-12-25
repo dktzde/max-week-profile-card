@@ -1842,6 +1842,7 @@ class MaxWeekProfileCard extends HTMLElement {
   async _calc() {
     if (!this._st.wun.prog) return;
     const t = this._t;
+    if (!this._rf()) return this._say(t.rfUnknown, true);
     // save the wish first (unsaved or changed) – every further press calculates against the same wish
     if (!this._wunSaved || this._dirtyOf("wun").length) { await this._saveWish(); if (!this._wunSaved || this._dirtyOf("wun").length) return; }
     this._busy = true; this._say(t.calcLoad); this._render();
@@ -1865,7 +1866,7 @@ class MaxWeekProfileCard extends HTMLElement {
       // calculate and change only the selected days (group or single day)
       const grp = this._grp && this._grp !== "auto" ? this._grp : null;
       const targets = grp ? GROUPS[grp] : [this._day];
-      const base = { texts: t, wish: this._st.wun.prog, dev: this._st.dev.prog || this._st.dev.orig, kessel, gain: this._config.gain,
+      const base = { texts: t, wish: this._st.wun.prog, dev: this._st.dev.prog || {}, kessel, gain: this._config.gain,
         maxShift: this._config.max_shift, maxK: this._config.max_k, min, max, forbidden: this._config.forbidden,
         step: this._config.step_minutes, maxPoints: this._config.max_points,
         overshootTol: this._config.overshoot_tol, overshootWeight: this._config.overshoot_weight };
@@ -1880,7 +1881,7 @@ class MaxWeekProfileCard extends HTMLElement {
         await new Promise((res) => setTimeout(res, 0));
       }
       const hints = {}, pred = {};
-      const prog = clone(this._st.dev.prog || this._st.dev.orig);
+      const prog = clone(this._st.dev.prog || {});   // thermostat without a programme: the proposal is its first draft
       if (model && model.ok) {
         const r = modelProposal({ ...base, model, days: targets });
         for (const d of targets) {
