@@ -32,7 +32,7 @@ Last updated: 2026-12-25 (0.12.1)
 - One JavaScript file, no build step, no dependencies (HACS type Dashboard).
 - Option names stay compatible with the maintainer's dashboard; English aliases are added instead of renames.
 - Texts: all user-visible strings live in `I18N` (`en`, `de`) at the top of the file. Every card uses its own language (`this._t`), nothing about it is shared on the page.
-- Drafts are kept per day (`_takeOver`): a new state from Home Assistant replaces every day without an unsent change. A sent day is remembered until it is acknowledged (`_unacked`), because max2mqtt shows it at once and removes it if the thermostat does not answer. Only days the user changed are sent, every message costs radio time.
+- Drafts are kept per day (`_takeOver`): a day counts as edited if it differs from what the card itself last showed or sent (`base`), not from the reported state; all other days follow Home Assistant. A sent day is remembered until it is acknowledged (`_settle`), because max2mqtt shows it at once and removes it if the thermostat does not answer. `tests/orders.test.mjs` plays all orders of these steps; after a change there run it with longer ones (`ORDERS=7 node --test tests/orders.test.mjs`, about 2 minutes). Only days the user changed are sent, every message costs radio time.
 - Versions: patch for small fixes, minor for new features; releases on GitHub. Since 0.11.1 (2026-11-19) releases are normal (stable) releases; the README no longer carries a pre-release note.
 
 ## Key files
