@@ -27,7 +27,7 @@
  * Options: see README.md.
  */
 
-const VERSION = "0.12.0";
+const VERSION = "0.12.1";
 // escape text from the configuration, scripts and entities before it goes into innerHTML
 const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
