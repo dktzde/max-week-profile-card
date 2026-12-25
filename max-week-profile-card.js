@@ -27,8 +27,8 @@
  * Options: see README.md.
  */
 
-const VERSION = "0.12.0";
-// escape text from the configuration before it goes into innerHTML
+const VERSION = "0.12.1";
+// escape text from the configuration, scripts and entities before it goes into innerHTML
 const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 const W = 1000, H = 308, PL = 40, PR = 10, PT = 50, PB = 24;
@@ -237,16 +237,13 @@ const I18N = {
     midDiff: (list) => `00:00 weicht von der letzten Phase ab: ${list} – wird bei der nächsten Änderung dieses Tages angeglichen`,
   },
 };
-let LANG = "en";
-const T = () => I18N[LANG];
-const setLang = (l) => { LANG = String(l || "en").toLowerCase().startsWith("de") ? "de" : "en"; };
-const dayS = (d) => T().days[d];
-const grpN = (g) => T().groups[g];
-const grpLong = (g) => (g === "all" ? T().allDays : grpN(g));
+// texts of a language; every card uses its own (this._t), several cards on one page may differ
+const textsOf = (l) => I18N[String(l || "en").toLowerCase().startsWith("de") ? "de" : "en"];
+const grpLong = (g, t) => (g === "all" ? t.allDays : t.groups[g]);
 
 const toMin = (u) => { const [h, m] = String(u).split(":").map(Number); return h * 60 + m; };
 const toHHMM = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-const fmtT = (t) => (Number.isInteger(t) ? `${t}` : t.toFixed(1)).replace(".", T().dec);
+const fmtT = (v, t) => (Number.isInteger(v) ? `${v}` : v.toFixed(1)).replace(".", t.dec);
 const todayKey = () => DAYS[(new Date().getDay() + 6) % 7];
 const GROUPS = { wd: DAYS.slice(0, 5), we: DAYS.slice(5), all: DAYS };
 
@@ -282,11 +279,11 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 
 // ── EXPERIMENTAL "Calculate setpoints": thermostat programme from wish curve + history (learning step by step) ──
 // inp: { wish, dev (each {day: [{t,e}]}), kessel (boiler programme or null), C: [{ts, ist, soll, prog, mode, preset}],
-//        V: [{ts, v}], now (ms), learnDays, gain, maxShift (min), maxK, min, max, forbidden, step, maxPoints }
+//        V: [{ts, v}], texts (default English), now (ms), learnDays, gain, maxShift (min), maxK, min, max, forbidden, step, maxPoints }
 // ist = actual temperature, soll = setpoint. Result: { prog: {day: [{t,e}]}, hints: {day: [text]}, used: {day: learning days} }
 function computeProposal(inp) {
   const { wish, dev, kessel, C, V, now, learnDays, gain, maxShift, maxK, min, max, forbidden, step, maxPoints } = inp;
-  const L_ = T();
+  const L_ = inp.texts || I18N.en;
   const r5 = (m) => Math.round(m / step) * step;
   const r05 = (t) => Math.round(t * 2) / 2;
   const med = (a) => { const b = a.slice().sort((x, y) => x - y); const n = b.length; return n ? (n % 2 ? b[(n - 1) / 2] : (b[n / 2 - 1] + b[n / 2]) / 2) : null; };
@@ -299,7 +296,7 @@ function computeProposal(inp) {
   const atC = (ts) => { const i = bs(C, ts); return i < 0 ? null : C[i]; };
   const atV = (ts) => { const i = bs(V, ts); return i < 0 ? null : V[i].v; };
   const heats = (d, m) => !kessel || !kessel[d] || valAt(kessel[d], m) > 0;
-  const fmtTemp = (t) => fmtT(t);
+  const fmtTemp = (t) => fmtT(t, L_);
 
   // manual changes: setpoint ≠ programme at that time (auto), or mode "heat" (manual). Boost/window only skipped.
   const marks = C.map((x) => {
@@ -483,9 +480,9 @@ function computeProposal(inp) {
       if (!l.length) return;
       const lo = Math.min(...l.map((x) => x.soll)), hi = Math.max(...l.map((x) => x.soll)), md = med(l.map((x) => x.soll));
       // day, date and time of every manual change
-      const when = l.slice().sort((a, b) => a.ts - b.ts).map((x) => { const t = new Date(x.ts); return `${dayS(x.wd)} ${L_.date(t)} ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")} → ${fmtT(x.soll)} °C`; }).join(", ");
+      const when = l.slice().sort((a, b) => a.ts - b.ts).map((x) => { const t = new Date(x.ts); return `${L_.days[x.wd]} ${L_.date(t)} ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")} → ${fmtT(x.soll, L_)} °C`; }).join(", ");
       const dir = md > W[i].t ? L_.wishLow : md < W[i].t ? L_.wishHigh : "";
-      hints[d].push(L_.hand(toHHMM(ws[i]), toHHMM(W[i].e), l.length, `${fmtT(lo)}${hi !== lo ? `–${fmtT(hi)}` : ""}`, when, dir));
+      hints[d].push(L_.hand(toHHMM(ws[i]), toHHMM(W[i].e), l.length, `${fmtT(lo, L_)}${hi !== lo ? `–${fmtT(hi, L_)}` : ""}`, when, dir));
     });
   }
   return { prog, hints, used };
@@ -760,7 +757,7 @@ function buildProg(W, par, step) {
 // inp as computeProposal + model, days (target days)
 function modelProposal(inp) {
   const { wish, dev, kessel, model, days, gain, maxShift, maxK, min, max, forbidden, step, maxPoints } = inp;
-  const L_ = T();
+  const L_ = inp.texts || I18N.en;
   const tol = inp.overshootTol ?? WARM_TOL, weight = inp.overshootWeight ?? WARM_WEIGHT;
   const r05 = (t) => Math.round(t * 2) / 2, r5 = (m) => Math.round(m / step) * step;
   const okT = (t) => { t = Math.max(min, Math.min(max, r05(t))); for (const [a, b] of forbidden || []) if (t >= a && t <= b) t = b + 0.5; return t; };
@@ -846,7 +843,7 @@ function modelProposal(inp) {
     prog[d] = pr; pred[d] = sim.map((p) => ({ m: p.m, T: p.T }));
     // hints from the simulation
     W.forEach((s, i) => {
-      const lbl = L_.lbl(toHHMM(ws[i]), toHHMM(s.e), fmtT(s.t));
+      const lbl = L_.lbl(toHHMM(ws[i]), toHHMM(s.e), fmtT(s.t, L_));
       const part = sim.filter((p) => p.m >= ws[i] && p.m < s.e);
       if (!part.length) return;
       const cold = part.filter((p) => p.T < s.t - 0.5);
@@ -857,10 +854,10 @@ function modelProposal(inp) {
         const reach = part.find((p) => p.T >= s.t - 0.3);
         H.push(`${lbl}: ${reach ? L_.reached(toHHMM(reach.m)) : L_.notReachedModel}${!heatsAny ? L_.boilerNoHeat : ""}`);
       }
-      if (over.length >= 6) H.push(`${lbl}: ${L_.overshoot(over.length * 5, fmtT(Math.round(Math.max(...over.map((p) => p.T)) * 2) / 2))}`);
-      else if (warmNoHeat > 0.5) H.push(`${lbl}: ${L_.warmerModel(fmtT(Math.round(part.reduce((a, p) => a + p.T, 0) / part.length * 2) / 2))}`);
+      if (over.length >= 6) H.push(`${lbl}: ${L_.overshoot(over.length * 5, fmtT(Math.round(Math.max(...over.map((p) => p.T)) * 2) / 2, L_))}`);
+      else if (warmNoHeat > 0.5) H.push(`${lbl}: ${L_.warmerModel(fmtT(Math.round(part.reduce((a, p) => a + p.T, 0) / part.length * 2) / 2, L_))}`);
       if (i && mix[i].L >= step) H.push(`${lbl}: ${L_.earlier(mix[i].L, toHHMM(ws[i] - mix[i].L))}`);
-      if (Math.abs(mix[i].S - s.t) >= 0.5) H.push(`${lbl}: ${L_.setp(fmtT(mix[i].S), mix[i].H > 0 && mix[i].A !== mix[i].S ? L_.heatPhase(toHHMM(ws[i] + mix[i].H), fmtT(mix[i].A)) : "")}`);
+      if (Math.abs(mix[i].S - s.t) >= 0.5) H.push(`${lbl}: ${L_.setp(fmtT(mix[i].S, L_), mix[i].H > 0 && mix[i].A !== mix[i].S ? L_.heatPhase(toHHMM(ws[i] + mix[i].H), fmtT(mix[i].A, L_)) : "")}`);
     });
     hints[d] = H;
     done.set(key, { prog: pr, hints: H, pred: pred[d] });
@@ -879,8 +876,12 @@ class MaxWeekProfileCard extends HTMLElement {
     // `boiler` (English name) or `kessel` (older name of the same option)
     this._config.kessel = this._config.boiler ?? this._config.kessel;
     this._mode = this._mode || "dev";          // "dev" = thermostat, "wun" = wish
-    this._st = { dev: { prog: null, orig: null }, wun: { prog: null, orig: null } };
-    this._wunKey = null; this._hints = null;
+    // per curve: prog = shown and edited, orig = reported by Home Assistant, base = what the card itself last showed, saved or
+    // sent; a day edited by the user is one that differs from base (see _takeOver)
+    this._st = { dev: { prog: null, orig: null, base: null }, wun: { prog: null, orig: null, base: null } };
+    this._known = false;                       // does the thermostat report a programme?
+    this._wait = { dev: {}, wun: {} };         // days sent (saved) and not settled yet, see _settle(); also per sync entity
+    this._wunKey = null; this._wunSaved = false; this._hints = null;
     this._day = this._day || todayKey();
     this._grp = this._grp === undefined ? "auto" : this._grp;   // "wd" | "we" | "all" | null (single day) | "auto" (start)
     this._dlg = null;
@@ -928,33 +929,37 @@ class MaxWeekProfileCard extends HTMLElement {
     const lang = this._config.language || hass.language || (hass.locale && hass.locale.language);
     let changed = lang !== this._lang;
     this._lang = lang;
-    setLang(lang);
     const st = hass.states[this._config.entity];
     const src = st ? st.attributes.programme : undefined;
-    const key = JSON.stringify(src === undefined ? null : src);
-    if (key !== this._srcKey) {
+    const key = JSON.stringify(src === undefined ? null : src) + (this._rf() ? "" : " no address");
+    const parsed = key !== this._srcKey ? parseProgramme(src) : this._known ? this._st.dev.orig : null;
+    // neither programme nor address = unavailable: an unsent draft and the last known programme stay as they are
+    const lost = !parsed && !this._rf();
+    const sent = lost ? {} : this._settle("dev", parsed, st.attributes.programme_status || {});
+    if (key !== this._srcKey || sent.done) {
       this._srcKey = key;
-      const parsed = parseProgramme(src);
-      const x = this._st.dev;
-      const wasDirty = x.prog && this._dirtyOf("dev").length > 0;
-      x.orig = parsed || (wasDirty ? {} : null);   // unsent draft without a device state: all days stay "changed"
-      if (!wasDirty || !x.prog) x.prog = parsed ? clone(parsed) : null;
+      this._known = !!parsed;
+      if (!lost || !this._dirtyOf("dev").length) this._takeOver("dev", parsed, sent);
       changed = true;
+    }
+    for (const e of this._syncEntities()) {
+      const x = this._wait[e] && hass.states[e];
+      if (x) this._settle(e, parseProgramme(x.attributes.programme));
     }
     // wish curve: stored per RF address in wish_entity (attribute wunsch); missing → copy of the thermostat programme
     if (this._wishOn()) {
       const ws = hass.states[this._config.wish_entity];
       const rf = this._rf();
-      const raw = ws && ws.attributes.wunsch && rf ? ws.attributes.wunsch[rf] : null;
+      const all = ws && ws.attributes.wunsch;
+      const raw = all && rf ? all[rf] : null;
       const wk = JSON.stringify(raw || null) + "|" + this._srcKey;
-      if (wk !== this._wunKey) {
+      const from = parseProgramme(raw) || (this._known ? this._st.dev.orig : null);
+      // thermostat or wish_entity unavailable: a draft and a saved wish stay as they are
+      const keep = (this._wunSaved && !(rf && all)) || (!(rf && from) && this._dirtyOf("wun").length) || (!from && this._st.dev.prog);
+      if (wk !== this._wunKey && !keep) {
         this._wunKey = wk;
-        const parsed = parseProgramme(raw) || (this._st.dev.orig && Object.keys(this._st.dev.orig).length ? clone(this._st.dev.orig) : null);
-        const y = this._st.wun;
         this._wunSaved = !!raw;
-        const wasDirty = y.prog && this._dirtyOf("wun").length > 0;
-        y.orig = parsed;
-        if (!wasDirty || !y.prog) y.prog = parsed ? clone(parsed) : null;
+        this._takeOver("wun", from, this._settle("wun", from));
         changed = true;
       }
     }
@@ -972,9 +977,71 @@ class MaxWeekProfileCard extends HTMLElement {
     if ((!this._built || changed) && !this._dragging) this._render();
     else this._live();
   }
+  // new state from Home Assistant for one curve, day by day: a day edited since the card itself last set it (differs from
+  // base) stays as it is, also if it was put back to the old value after sending. So does a day sent and not reported yet
+  // (`open`). A day not acknowledged becomes a draft again (`back`). All other days follow the state.
+  _takeOver(m, state, { open = {}, back = {} } = {}) {
+    const x = this._st[m], prog = {}, base = {};
+    for (const d of DAYS) {
+      const now = state && state[d], mine = x.prog && x.prog[d], b = x.base && x.base[d];
+      if (mine && (dayKey(mine) !== dayKey(b) || (open[d] && dayKey(mine) === dayKey(open[d])))) {
+        prog[d] = mine;
+        if (open[d] ? b : now) base[d] = open[d] ? b : now;
+      } else {
+        if (back[d] || now) prog[d] = clone(back[d] || now);
+        if (now) base[d] = now;
+      }
+    }
+    const some = state || Object.keys(prog).length > 0;
+    x.orig = some ? { ...state } : null;
+    x.prog = some ? prog : null;
+    x.base = some ? base : null;
+  }
+  // `days` of `prog` are on their way to the thermostat (w = "dev" or a sync entity) or to wish_entity ("wun")
+  _posted(w, days, prog, status = {}) {
+    const wait = this._wait[w] = this._wait[w] || {}, x = this._st[w];
+    for (const d of days) {
+      const f = wait[d];
+      // `before`: days sent earlier whose report may still arrive
+      wait[d] = { day: clone(prog[d]), at: (status[d] || {}).at, seen: false, before: f && !f.seen ? [...f.before, dayKey(f.day)] : [] };
+      if (x) x.base = { ...x.base, [d]: clone(prog[d]) };
+    }
+  }
+  // refused, so never sent: compare with the reported state again
+  _refused(w, days) {
+    const x = this._st[w];
+    for (const d of days) {
+      if (!this._wait[w][d] || this._wait[w][d].seen) continue;
+      delete this._wait[w][d];
+      if (x) x.base = { ...x.base, [d]: (x.orig || {})[d] };
+    }
+  }
+  // Compares the days sent with the reported ones (`now`). max2mqtt shows a day in `programme` as soon as it receives it and
+  // removes it if the thermostat does not acknowledge it. → open: not reported yet, back: not acknowledged, done: any settled
+  _settle(w, now, status = {}) {
+    const open = {}, back = {}, wait = this._wait[w];
+    let done = false;
+    for (const [d, f] of Object.entries(wait)) {
+      const s = status[d], news = !!s && s.at !== f.at, acked = news && s.state === "acknowledged";
+      const k = now && now[d] ? dayKey(now[d]) : "", same = k === dayKey(f.day);
+      // equal without news although an earlier transfer is not reported yet: may still be the state before both
+      const old = same && w === "dev" && !news && f.before.length > 0;
+      if (same && w === "dev" && !acked && !old) { f.seen = true; continue; }
+      if ((same && !old) || (!k && acked) || (f.seen && !same && !f.before.includes(k))) {
+        if (!k && !acked) back[d] = f.day;
+        delete wait[d];                 // arrived, removed or changed elsewhere
+        done = true;
+      } else {
+        // removed before the card saw it, maybe while it was unavailable; keep waiting, it could have been an earlier transfer
+        if (!k && news && s.state === "not_acknowledged") { back[d] = f.day; f.at = s.at; done = true; }
+        f.seen = false; open[d] = f.day;
+      }
+    }
+    return { open, back, done };
+  }
   // values in the header (duty cycle, actual temperature of a read-only card): update without redrawing the card
   _liveHtml() {
-    const t = T(), c = this._config, h = this._hass;
+    const t = this._t, c = this._config, h = this._hass;
     let out = "";
     if (c.duty_cycle) {
       const st = h && h.states[c.duty_cycle];
@@ -986,7 +1053,7 @@ class MaxWeekProfileCard extends HTMLElement {
     if (ts) {
       const st = h && h.states[ts.ent];
       const v = st ? Number(st.state) : NaN;
-      out += `<span class="istv">${esc(c.temperature_name || t.actual)} ${Number.isFinite(v) ? fmtT(Math.round(v * 10) / 10) : "–"} °C</span>`;
+      out += `<span class="istv">${esc(c.temperature_name || t.actual)} ${Number.isFinite(v) ? fmtT(Math.round(v * 10) / 10, t) : "–"} °C</span>`;
     }
     return out;
   }
@@ -1005,6 +1072,7 @@ class MaxWeekProfileCard extends HTMLElement {
   }
 
   // ── helpers ───────────────────────────────────────────────────────────────
+  get _t() { return textsOf(this._lang); }
   _rf() {
     const st = this._hass && this._hass.states[this._config.entity];
     return st && st.attributes.device_rf_address ? String(st.attributes.device_rf_address).toUpperCase() : null;
@@ -1029,8 +1097,9 @@ class MaxWeekProfileCard extends HTMLElement {
   _wishOn() { return !this._config.readonly && !!this._config.wish_script && !!this._config.wish_entity; }
   _dirtyOf(m) {
     const x = this._st[m];
-    if (!x.prog || !x.orig) return [];
-    return DAYS.filter((d) => x.prog[d] && dayKey(x.prog[d]) !== dayKey(x.orig[d]));
+    if (!x.prog) return [];
+    const differs = (d, o) => dayKey(x.prog[d]) !== dayKey((o || {})[d]);
+    return DAYS.filter((d) => x.prog[d] && (differs(d, x.orig) || differs(d, x.base)));
   }
   // thermostat without a week programme (e.g. just paired): offer a start programme
   _canStart() {
@@ -1040,7 +1109,7 @@ class MaxWeekProfileCard extends HTMLElement {
   // closest allowed temperature (temp_step, limits, not blocked) to the eco temperature, otherwise to 17 °C; none → null
   _startTemp() {
     const st = this._hass.states[this._config.entity], { min, max } = this._limits();
-    const eco = Number(st.attributes.eco_temp), want = eco > 0 ? eco : 17;
+    const eco = Number(st && st.attributes.eco_temp), want = eco > 0 ? eco : 17;
     const ts = Number(this._config.temp_step) > 0 ? Number(this._config.temp_step) : 0.5;
     let best = null;
     for (let i = Math.ceil(min / ts - 1e-9); i * ts <= max + 1e-9; i++) {
@@ -1056,21 +1125,24 @@ class MaxWeekProfileCard extends HTMLElement {
     const temp = this._canStart() ? this._startTemp() : null;
     if (temp === null) return;
     const flat = () => Object.fromEntries(DAYS.map((d) => [d, [{ t: temp, e: 1440 }]]));
-    this._st.dev.prog = flat(); this._st.dev.orig = {};
-    if (!this._st.wun.prog) { this._st.wun.prog = flat(); this._st.wun.orig = flat(); }
+    this._st.dev = { prog: flat(), orig: {}, base: {} };
+    if (!this._st.wun.prog) this._st.wun = { prog: flat(), orig: flat(), base: flat() };
     this._mode = "dev"; this._sel = null;
     // keep the chosen group, otherwise the group of the day shown (all days are equal)
     if (!GROUPS[this._grp] || !GROUPS[this._grp].includes(this._day)) this._grp = GROUPS.wd.includes(this._day) ? "wd" : "we";
-    this._say(T().startReady);
+    this._say(this._t.startReady);
     this._broadcast(); this._render();
   }
   // discard: back to the device state; without one the draft disappears
   _discard() {
-    if (this._busy) return;   // _send still reads the programme for the next thermostat
-    if (this._mode === "dev" && !Object.keys(this._orig || {}).length) {
-      this._st.dev.prog = this._st.dev.orig = null;
-      if (!this._wunSaved) this._st.wun.prog = this._st.wun.orig = null;
-    } else this._prog = clone(this._orig);
+    if (this._busy) return;   // the draft is being sent
+    const none = () => ({ prog: null, orig: null, base: null });
+    if (this._mode === "dev" && !this._known) {
+      // never had a programme: also remove the wish made from the start programme
+      if (!this._wunSaved && !Object.keys(this._orig || {}).length) this._st.wun = none();
+      this._st.dev = none();
+    } else { this._prog = clone(this._orig); this._st[this._mode].base = this._orig; }
+    if (this._mode === "dev") for (const e of this._syncEntities()) delete this._wait[e];
     if (this._mode === "dev") { this._hints = null; this._pred = null; }
     this._sel = null;
     this._say("");
@@ -1085,6 +1157,7 @@ class MaxWeekProfileCard extends HTMLElement {
   get _sel() { return this.__selDay === this._day ? this.__sel : null; }
   set _sel(v) { this.__sel = v; this.__selDay = this._day; }
   _syncEntities() { return this._config.readonly ? [] : this._config.sync_entities || []; }
+  // last word of the name; escape it before it goes into innerHTML
   _shortName(e) {
     const st = this._hass && this._hass.states[e];
     const n = st && st.attributes.friendly_name ? String(st.attributes.friendly_name) : e;
@@ -1098,7 +1171,8 @@ class MaxWeekProfileCard extends HTMLElement {
     for (const e of this._syncEntities()) {
       const st = this._hass && this._hass.states[e];
       const p = parseProgramme(st && st.attributes.programme) || {};
-      const days = DAYS.filter((d) => target[d] && dayKey(p[d]) !== dayKey(target[d]));
+      const sent = this._wait[e] || {};   // not reported yet: it will have the day sent
+      const days = DAYS.filter((d) => target[d] && (dayKey(p[d]) !== dayKey(target[d]) || (sent[d] && dayKey(sent[d].day) !== dayKey(target[d]))));
       if (days.length) out[e] = days;
     }
     return out;
@@ -1189,9 +1263,9 @@ class MaxWeekProfileCard extends HTMLElement {
       if (!r.pts.length) continue;
       const d = this._stepPath(r, yv);
       g += `<path class="valve-a${r.old ? " old" : ""}" d="${d}V${yv(0)}H${this._x(r.pts[0].m)}Z"/><path class="valve${r.old ? " old" : ""}" d="${d}"/>`;
-      if (r.old && this._x(r.end) - this._x(r.pts[0].m) > 70) g += `<text class="vax" x="${(this._x(r.pts[0].m) + this._x(r.end)) / 2}" y="${H - PB - 4}" text-anchor="middle">${T().yesterday}</text>`;
+      if (r.old && this._x(r.end) - this._x(r.pts[0].m) > 70) g += `<text class="vax" x="${(this._x(r.pts[0].m) + this._x(r.end)) / 2}" y="${H - PB - 4}" text-anchor="middle">${this._t.yesterday}</text>`;
     }
-    if (!c.valve.length && !(c.temp || []).length) g += `<text class="vax" x="${W - PR - 2}" y="${H - PB - 18}" text-anchor="end">${T().noHistory}</text>`;
+    if (!c.valve.length && !(c.temp || []).length) g += `<text class="vax" x="${W - PR - 2}" y="${H - PB - 18}" text-anchor="end">${this._t.noHistory}</text>`;
     return g;
   }
   // actual temperature as a thin step line on the °C axis (above the setpoint curve)
@@ -1207,16 +1281,18 @@ class MaxWeekProfileCard extends HTMLElement {
     for (const d of GROUPS[g]) { const k = dayKey(this._prog && this._prog[d]); if (!m.has(k)) m.set(k, []); m.get(k).push(d); }
     return [...m.values()].sort((a, b) => b.length - a.length);
   }
+  // does the active curve have this day? (max2mqtt lists only the days it knows)
+  _filled(d) { const x = this._prog && this._prog[d]; return !!x && x.length > 0; }
   _uniform(g) { return !!this._prog && this._variants(g).length === 1; }
   _forbidden(t) { return (this._config.forbidden || []).some(([a, b]) => t >= a && t <= b); }
   _problems(d) {
     const day = this._prog && this._prog[d];
     if (!day || this._mode === "wun") return [];
-    const p = [];
+    const p = [], t = this._t;
     const n = normalize(day);
-    if (n.length > this._config.max_points) p.push(T().tooManyDay(dayS(d), n.length, this._config.max_points));
-    const bad = n.filter((s) => this._forbidden(s.t)).map((s) => fmtT(s.t));
-    if (bad.length) p.push(T().blocked(dayS(d), bad.join(", ")));
+    if (n.length > this._config.max_points) p.push(t.tooManyDay(t.days[d], n.length, this._config.max_points));
+    const bad = n.filter((s) => this._forbidden(s.t)).map((s) => fmtT(s.t, t));
+    if (bad.length) p.push(t.blocked(t.days[d], bad.join(", ")));
     return p;
   }
   _yRange() {
@@ -1246,7 +1322,7 @@ class MaxWeekProfileCard extends HTMLElement {
     this._dlg = null; this._grp = null; this._day = d; this._sel = null;
     this._broadcast(); this._render();
   }
-  // choose a group: equal days → at once; differing days → dialog (which day applies to all?)
+  // choose a group: equal days → at once; differing days → dialog (which day applies to all? never a missing one)
   _setGroup(g) {
     const days = GROUPS[g];
     const show = days.includes(todayKey()) ? todayKey() : days[0];
@@ -1254,24 +1330,23 @@ class MaxWeekProfileCard extends HTMLElement {
       this._dlg = null; this._grp = g; this._day = days.includes(this._day) ? this._day : show;
       this._broadcast(); this._render(); return;
     }
-    const v = this._variants(g);
-    const pick = days.includes(this._day) ? this._day : v[0][0];
+    const pick = [...(days.includes(this._day) ? [this._day] : []), ...this._variants(g).flat()].find((d) => this._filled(d));
     this._dlg = { g, pick, back: this._day };
     this._day = pick;
     this._render();
   }
   _dlgText() {
-    const v = this._variants(this._dlg.g);
-    if (v[0].length === 1) return T().allDifferent;
-    const odd = v.slice(1).flat().sort((a, b) => DAYS.indexOf(a) - DAYS.indexOf(b)).map((d) => dayS(d));
-    return T().deviate(odd.join(", "), odd.length > 1);
+    const v = this._variants(this._dlg.g), t = this._t;
+    if (v[0].length === 1) return t.allDifferent;
+    const odd = v.slice(1).flat().sort((a, b) => DAYS.indexOf(a) - DAYS.indexOf(b)).map((d) => t.days[d]);
+    return t.deviate(odd.join(", "), odd.length > 1);
   }
   _dlgOk() {
-    const { g, pick } = this._dlg;
-    const src = clone(this._prog[pick] || []);
+    const { g, pick } = this._dlg, t = this._t;
+    const src = this._prog[pick];
     for (const d of GROUPS[g]) this._prog[d] = clone(src);
     this._dlg = null; this._grp = g; this._day = pick;
-    this._say(T().applied(dayS(pick), grpLong(g)));
+    this._say(t.applied(t.days[pick], grpLong(g, t)));
     this._broadcast(); this._render();
   }
   _dlgCancel() { this._day = this._dlg.back; this._dlg = null; this._render(); }
@@ -1282,13 +1357,13 @@ class MaxWeekProfileCard extends HTMLElement {
     if (!this._link() || !this._prog) return "";
     const days = DAYS.filter((d) => { const x = this._prog[d]; return x && x.length > 1 && x[0].t !== x[x.length - 1].t; });
     if (!days.length) return "";
-    const lab = [];
-    if (days.length === DAYS.length) lab.push(grpN("all"));
+    const lab = [], t = this._t;
+    if (days.length === DAYS.length) lab.push(t.groups.all);
     else for (const g of ["wd", "we"]) {
-      if (GROUPS[g].every((d) => days.includes(d))) lab.push(grpN(g));
-      else GROUPS[g].filter((d) => days.includes(d)).forEach((d) => lab.push(dayS(d)));
+      if (GROUPS[g].every((d) => days.includes(d))) lab.push(t.groups[g]);
+      else GROUPS[g].filter((d) => days.includes(d)).forEach((d) => lab.push(t.days[d]));
     }
-    return `<div class="sync">${T().midDiff(lab.join(", "))}</div>`;
+    return `<div class="sync">${t.midDiff(lab.join(", "))}</div>`;
   }
 
   // ── drawing ───────────────────────────────────────────────────────────────
@@ -1296,7 +1371,7 @@ class MaxWeekProfileCard extends HTMLElement {
     if (!this._config) return;
     this._built = true;
     this._startShown = this._startKey();
-    const t = T();
+    const t = this._t;
     const ro = this._config.readonly;
     const dirty = this._dirtyDays();
     const title = this._config.title ?? (this._hass && this._hass.states[this._config.entity]
@@ -1309,20 +1384,22 @@ class MaxWeekProfileCard extends HTMLElement {
     // group no longer uniform (new device state, discard) → single day
     if (this._prog && this._grp && this._grp !== "auto" && !ro && !this._dlg && !this._uniform(this._grp)) this._grp = null;
     const grp = this._grp === "auto" ? null : this._grp;
+    // the day chosen in the dialog was removed meanwhile (new device state)
+    if (this._dlg && !this._filled(this._dlg.pick)) { this._day = this._dlg.back; this._dlg = null; }
     const inGrp = (d) => grp && GROUPS[grp].includes(d);
-    const gtabs = Object.keys(GROUPS).map((g) => `<button class="gtab${grp === g ? " on" : ""}${GROUPS[g].some((d) => dirty.includes(d)) ? " dirty" : ""}" data-grp="${g}">${grpN(g)}</button>`).join("");
-    const tabs = DAYS.map((d) => `<button class="tab${!grp && d === this._day ? " on" : ""}${inGrp(d) ? " in" : ""}${dirty.includes(d) ? " dirty" : ""}${d === todayKey() ? " today" : ""}" data-day="${d}">${dayS(d)}</button>`).join("");
+    const gtabs = Object.keys(GROUPS).map((g) => `<button class="gtab${grp === g ? " on" : ""}${GROUPS[g].some((d) => dirty.includes(d)) ? " dirty" : ""}" data-grp="${g}">${t.groups[g]}</button>`).join("");
+    const tabs = DAYS.map((d) => `<button class="tab${!grp && d === this._day ? " on" : ""}${inGrp(d) ? " in" : ""}${dirty.includes(d) ? " dirty" : ""}${d === todayKey() ? " today" : ""}" data-day="${d}">${t.days[d]}</button>`).join("");
     const dlg = this._dlg ? `
       <div class="dlg-back"><div class="dlg">
         <div>${this._dlgText()}</div>
-        <div>${t.dlgQ(grpLong(this._dlg.g))}</div>
-        <select class="dlg-pick">${GROUPS[this._dlg.g].map((d) => `<option value="${d}"${d === this._dlg.pick ? " selected" : ""}>${dayS(d)}</option>`).join("")}</select>
+        <div>${t.dlgQ(grpLong(this._dlg.g, t))}</div>
+        <select class="dlg-pick">${GROUPS[this._dlg.g].filter((d) => this._filled(d)).map((d) => `<option value="${d}"${d === this._dlg.pick ? " selected" : ""}>${t.days[d]}</option>`).join("")}</select>
         <div class="dlg-btn"><button data-dlg="cancel">${t.cancel}</button><button class="primary" data-dlg="ok">${t.apply}</button></div>
       </div></div>` : "";
     const problems = ro ? [] : DAYS.flatMap((d) => this._problems(d));
     const syncDiff = this._mode === "dev" ? this._syncDiff() : {};
     const syncInfo = this._syncEntities().length
-      ? `<div class="sync">${t.syncInfo(1 + this._syncEntities().length, [this._config.entity, ...this._syncEntities()].map((e) => this._shortName(e)).join(", "))}${Object.keys(syncDiff).length ? t.syncDiff(Object.entries(syncDiff).map(([e, ds]) => `${this._shortName(e)} ${ds.map((d) => dayS(d)).join(" ")}`).join(", ")) : ""}</div>` : "";
+      ? `<div class="sync">${t.syncInfo(1 + this._syncEntities().length, [this._config.entity, ...this._syncEntities()].map((e) => esc(this._shortName(e))).join(", "))}${Object.keys(syncDiff).length ? t.syncDiff(Object.entries(syncDiff).map(([e, ds]) => `${esc(this._shortName(e))} ${ds.map((d) => t.days[d]).join(" ")}`).join(", ")) : ""}</div>` : "";
     // the table of sections stays in place across redraws: replacing it would take the focus from the field being
     // edited (on phones the keyboard closes, Tab/Next cannot reach the next field and the layout jumps)
     if (!this.shadowRoot.querySelector("ha-card > table.rows")) {
@@ -1340,21 +1417,21 @@ class MaxWeekProfileCard extends HTMLElement {
         ${this._prog ? `<div class="chart"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet"></svg></div>`
           : this._canStart()
             ? `<div class="empty">${t.startInfo}<br>${this._startTemp() === null ? t.startNone
-              : `<button class="primary" data-act="start">${t.startBtn(fmtT(this._startTemp()))}</button>`}</div>`
+              : `<button class="primary" data-act="start">${t.startBtn(fmtT(this._startTemp(), t))}</button>`}</div>`
             : `<div class="empty">${t.empty}</div>`}
         ${ro || !this._prog ? "" : `
           <div class="hint">${t.help}${this._link() ? t.midHelp : ""}</div>
           <div class="tools">
-            <span class="copy">${this._histAvailable() ? `<button class="vtog${this._vOn ? " on" : ""}" data-act="valve" title="${t.valveTitle}">${t.valve}</button> ` : ""}${grp ? t.appliesTo(grpLong(grp)) : t.only(dayS(this._day))}</span>
+            <span class="copy">${this._histAvailable() ? `<button class="vtog${this._vOn ? " on" : ""}" data-act="valve" title="${t.valveTitle}">${t.valve}</button> ` : ""}${grp ? t.appliesTo(grpLong(grp, t)) : t.only(t.days[this._day])}</span>
             <span class="send">
               ${this._wishOn() ? `<button data-act="calc" ${this._busy ? "disabled" : ""} title="${t.calcTitle(this._config.learn_days)}">${t.calc}</button>` : ""}
               <button data-act="reset" ${dirty.length && !this._busy ? "" : "disabled"}>${t.discard}</button>
               ${this._mode === "wun"
                 ? `<button class="primary" data-act="savewish" ${(dirty.length || !this._wunSaved) && !this._busy ? "" : "disabled"}>${t.saveWish}</button>`
-                : `<button class="primary" data-act="send" ${(dirty.length || Object.keys(syncDiff).length) && !problems.length && !this._busy ? "" : "disabled"}>${t.send}${dirty.length ? ` (${dirty.map((d) => dayS(d)).join(" ")})` : Object.keys(syncDiff).length ? ` (${t.align})` : ""}</button>`}
+                : `<button class="primary" data-act="send" ${(dirty.length || Object.keys(syncDiff).length) && !problems.length && !this._busy ? "" : "disabled"}>${t.send}${dirty.length ? ` (${dirty.map((d) => t.days[d]).join(" ")})` : Object.keys(syncDiff).length ? ` (${t.align})` : ""}</button>`}
             </span>
           </div>
-          <div class="msg${this._msgErr || problems.length ? " err" : ""}">${problems.length ? problems.join(" · ") : this._msg}</div>
+          <div class="msg${this._msgErr || problems.length ? " err" : ""}">${esc(problems.length ? problems.join(" · ") : this._msg)}</div>
           ${syncInfo}
           ${this._midDiffHtml()}
           ${this._ackHtml()}
@@ -1424,7 +1501,7 @@ class MaxWeekProfileCard extends HTMLElement {
       const x1 = this._x(start), x2 = this._x(s.e), y = this._y(s.t);
       const bad = !ro && this._forbidden(s.t);
       if (bad) g += `<line class="bad" x1="${x1}" x2="${x2}" y1="${y}" y2="${y}"/>`;
-      if (x2 - x1 > 38) g += `<text class="tl" x="${(x1 + x2) / 2}" y="${y - 8}" text-anchor="middle">${fmtT(s.t)}</text>`;
+      if (x2 - x1 > 38) g += `<text class="tl" x="${(x1 + x2) / 2}" y="${y - 8}" text-anchor="middle">${fmtT(s.t, this._t)}</text>`;
       if (i < day.length - 1) {
         // times at the top: if the previous one is too close, one row higher (otherwise "06:00" and "07:00" overlap)
         const row = this._lastEdgeX !== undefined && x2 - this._lastEdgeX < 64 && !this._lastEdgeHigh;
@@ -1477,7 +1554,7 @@ class MaxWeekProfileCard extends HTMLElement {
   _renderRows() {
     const tb = this.shadowRoot.querySelector(".rows");
     if (!tb) return;
-    const t = T();
+    const t = this._t;
     const day = this._prog[this._day] || [];
     const { min, max } = this._limits();
     let start = 0;
@@ -1624,6 +1701,14 @@ class MaxWeekProfileCard extends HTMLElement {
     this._changed();
   }
   _addLongest() {
+    if (!this._filled(this._day)) {
+      // missing day: one section for the whole day, as in the start programme
+      const temp = this._startTemp();
+      if (temp === null) return this._say(this._t.startNone, true);
+      this._prog[this._day] = [{ t: temp, e: 1440 }];
+      this._sel = 0;
+      return this._changed();
+    }
     const day = this._prog[this._day];
     let best = 0, bl = -1, s = 0;
     day.forEach((x, i) => { if (x.e - s > bl) { bl = x.e - s; best = i; } s = x.e; });
@@ -1712,7 +1797,7 @@ class MaxWeekProfileCard extends HTMLElement {
   // acknowledgement per day sent: ⏳ waiting, ✓ confirmed (time), ✗ not acknowledged
   _ackHtml() {
     if (!this._sent || this._config.readonly) return "";
-    const t = T();
+    const t = this._t;
     const per = this._sent.per || {};
     const ents = Object.keys(per);
     const stat = (e) => { const st = this._hass && this._hass.states[e]; return st && st.attributes.programme_status; };
@@ -1728,13 +1813,13 @@ class MaxWeekProfileCard extends HTMLElement {
       const bad = res.filter((r) => r.x && r.x.state === "not_acknowledged");
       const none = res.filter((r) => !r.x);
       if (ok.length !== res.length) allOk = false;
-      if (bad.length) return `<span class="ack-bad">${t.ackBad(dayS(d), multi ? bad.map((r) => this._shortName(r.e)).join(", ") + " " : "")}</span>`;
+      if (bad.length) return `<span class="ack-bad">${t.ackBad(t.days[d], multi ? bad.map((r) => esc(this._shortName(r.e))).join(", ") + " " : "")}</span>`;
       if (ok.length === res.length) {
         const tm = this._timeStr(new Date(Math.max(...ok.map((r) => Date.parse(r.x.at)))));
-        return `<span class="ack-ok">✓ ${dayS(d)}${multi ? ` ${ok.length}/${res.length}` : ""} ${tm}</span>`;
+        return `<span class="ack-ok">✓ ${t.days[d]}${multi ? ` ${ok.length}/${res.length}` : ""} ${tm}</span>`;
       }
-      if (old && none.length === res.length) return `<span class="ack-n">${t.ackNone(dayS(d))}</span>`;
-      return `<span class="ack-w">⏳ ${dayS(d)}${multi ? ` ${ok.length}/${res.length}` : t.waiting}</span>`;
+      if (old && none.length === res.length) return `<span class="ack-n">${t.ackNone(t.days[d])}</span>`;
+      return `<span class="ack-w">⏳ ${t.days[d]}${multi ? ` ${ok.length}/${res.length}` : t.waiting}</span>`;
     });
     return `<div class="ack">${allOk ? t.confirmed(multi) : t.ackHead}${items.join(" ")}</div>`;
   }
@@ -1742,16 +1827,16 @@ class MaxWeekProfileCard extends HTMLElement {
   // ── EXPERIMENTAL: calculate setpoints / save wish ─────────────────────────
   _hintsHtml() {
     if (!this._hints) return "";
-    const t = T();
+    const t = this._t;
     const days = this._grp && this._grp !== "auto" ? GROUPS[this._grp] : [this._day];
     const d = days.includes(this._day) ? this._day : days[0];
     if (this._hints.days && !this._hints.days.includes(d)) return "";
     const h = this._hints.hints[d] || [];
     const m = this._hints.model;
     const mdl = m && m.ok
-      ? t.model(m.n, t.variants[m.variant] ?? m.variant, !!m.gam, fmtT(Math.round(m.mae * 10) / 10), m.a[0] > 0 && m.a[3] !== m.a[0] ? Math.round(m.a[3] / m.a[0] * 100) : null)
+      ? t.model(m.n, t.variants[m.variant] ?? m.variant, !!m.gam, fmtT(Math.round(m.mae * 10) / 10, t), m.a[0] > 0 && m.a[3] !== m.a[0] ? Math.round(m.a[3] / m.a[0] * 100) : null)
       : m ? t.modelFew(m.n) : t.modelNone;
-    return `<div class="hints"><div class="hh">${t.calcHead(this._hints.at, dayS(d), this._hints.used[d] || 0, this._grp && this._grp !== "auto" ? grpN(this._grp) : "")}</div>
+    return `<div class="hints"><div class="hh">${t.calcHead(this._hints.at, t.days[d], this._hints.used[d] || 0, this._grp && this._grp !== "auto" ? t.groups[this._grp] : "")}</div>
       <div class="mdl">${mdl}</div>
       ${h.length ? `<ul>${h.map((x) => `<li>${x}</li>`).join("")}</ul>` : `<div>${t.noHints}</div>`}</div>`;
   }
@@ -1762,7 +1847,8 @@ class MaxWeekProfileCard extends HTMLElement {
   }
   async _calc() {
     if (!this._st.wun.prog) return;
-    const t = T();
+    const t = this._t;
+    if (!this._rf()) return this._say(t.rfUnknown, true);
     // save the wish first (unsaved or changed) – every further press calculates against the same wish
     if (!this._wunSaved || this._dirtyOf("wun").length) { await this._saveWish(); if (!this._wunSaved || this._dirtyOf("wun").length) return; }
     this._busy = true; this._say(t.calcLoad); this._render();
@@ -1786,7 +1872,7 @@ class MaxWeekProfileCard extends HTMLElement {
       // calculate and change only the selected days (group or single day)
       const grp = this._grp && this._grp !== "auto" ? this._grp : null;
       const targets = grp ? GROUPS[grp] : [this._day];
-      const base = { wish: this._st.wun.prog, dev: this._st.dev.prog || this._st.dev.orig, kessel, gain: this._config.gain,
+      const base = { texts: t, wish: this._st.wun.prog, dev: this._st.dev.prog || {}, kessel, gain: this._config.gain,
         maxShift: this._config.max_shift, maxK: this._config.max_k, min, max, forbidden: this._config.forbidden,
         step: this._config.step_minutes, maxPoints: this._config.max_points,
         overshootTol: this._config.overshoot_tol, overshootWeight: this._config.overshoot_weight };
@@ -1801,7 +1887,7 @@ class MaxWeekProfileCard extends HTMLElement {
         await new Promise((res) => setTimeout(res, 0));
       }
       const hints = {}, pred = {};
-      const prog = clone(this._st.dev.prog || this._st.dev.orig);
+      const prog = clone(this._st.dev.prog || {});   // thermostat without a programme: the proposal is its first draft
       if (model && model.ok) {
         const r = modelProposal({ ...base, model, days: targets });
         for (const d of targets) {
@@ -1810,7 +1896,10 @@ class MaxWeekProfileCard extends HTMLElement {
           hints[d] = [...r.hints[d], ...(simple.hints[d] || []).filter((h) => h.startsWith("✋"))];
         }
       } else {
-        for (const d of targets) { prog[d] = simple.prog[d]; hints[d] = simple.hints[d] || []; }
+        for (const d of targets) {
+          if (simple.prog[d].length) prog[d] = simple.prog[d];   // neither a wish nor a programme: the day stays missing
+          hints[d] = simple.hints[d] || [];
+        }
       }
       this._st.dev.prog = prog;
       this._pred = pred;
@@ -1819,24 +1908,26 @@ class MaxWeekProfileCard extends HTMLElement {
       this._mode = "dev"; this._sel = null;
       this._busy = false;
       const ch = this._dirtyOf("dev");
-      this._say(ch.length ? t.proposal(ch.map((d) => dayS(d)).join(" ")) : t.noDiff);
+      this._say(ch.length ? t.proposal(ch.map((d) => t.days[d]).join(" ")) : t.noDiff);
       this._render();
     } catch (e) {
       this._busy = false; this._say(t.calcErr(e && e.message ? e.message : e), true); this._render();
     }
   }
   async _saveWish() {
-    const t = T();
+    const t = this._t;
     const rf = this._rf();
     if (!rf) return this._say(t.rfUnknown, true);
     const programm = {};
     for (const d of DAYS) programm[d] = normalize(this._st.wun.prog[d] || []).map((s) => ({ temp: s.t, until: toHHMM(s.e) }));
     this._busy = true; this._say(t.savingWish);
+    const days = this._dirtyOf("wun");
+    this._posted("wun", days, this._st.wun.prog);
     try {
       const [dom, name] = this._config.wish_script.split(".");
       const r = await this._hass.callService(dom, name, { rf, programm }, undefined, true, true);
       const a = r && r.response;
-      if (a && a.ok === false) throw new Error(a.message || a.meldung || t.rejected);
+      if (a && a.ok === false) { this._refused("wun", days); throw new Error(a.message || a.meldung || t.rejected); }
       // did it arrive? The sensor must show the wish within 5 s (otherwise e.g. a template error → the wish would be lost)
       const want = JSON.stringify(parseProgramme(programm));
       let ok = false;
@@ -1846,7 +1937,7 @@ class MaxWeekProfileCard extends HTMLElement {
         if (!ok) await new Promise((res) => setTimeout(res, 250));
       }
       if (!ok) throw new Error(t.wishMissing(this._config.wish_entity));
-      this._st.wun.orig = clone(this._st.wun.prog); this._wunSaved = true;
+      this._wunSaved = true;
       this._busy = false; this._say(t.wishSaved); this._render();
     } catch (e) {
       this._busy = false; this._say(t.error(e && e.message ? e.message : e), true); this._render();
@@ -1855,9 +1946,10 @@ class MaxWeekProfileCard extends HTMLElement {
 
   // ── sending ───────────────────────────────────────────────────────────────
   async _send() {
-    const t = T();
+    const t = this._t;
     const dirty = this._dirtyDays();
     const diff = this._syncDiff();
+    const target = clone(this._st.dev.prog);   // new states and edits while sending must not change what is sent
     // per thermostat only the days that differ there from the target (main thermostat: changed days)
     const plan = [[this._config.entity, dirty], ...this._syncEntities().map((e) => [e, diff[e] || []])].filter(([, ds]) => ds.length);
     if (!plan.length) return;
@@ -1870,15 +1962,19 @@ class MaxWeekProfileCard extends HTMLElement {
         const rf = st && st.attributes.device_rf_address ? String(st.attributes.device_rf_address).toUpperCase() : null;
         if (!rf) throw new Error(t.rfUnknownOf(ent));
         const programm = {};
-        for (const d of days) programm[d] = normalize(this._st.dev.prog[d]).map((s) => ({ temp: s.t, until: toHHMM(s.e) }));
+        for (const d of days) programm[d] = normalize(target[d]).map((s) => ({ temp: s.t, until: toHHMM(s.e) }));
+        const w = ent === this._config.entity ? "dev" : ent;
+        const posted = (ds) => this._posted(w, ds, target, (this._hass.states[ent] || st).attributes.programme_status);
         if (this._config.send_script) {
           const [dom, name] = this._config.send_script.split(".");
+          posted(days);
           const r = await this._hass.callService(dom, name, { rf, programm }, undefined, true, true);
           const a = r && r.response;
-          if (a && a.ok === false) throw new Error(`${this._shortName(ent)}: ${a.message || a.meldung || t.rejected}`);
+          if (a && a.ok === false) { this._refused(w, days); throw new Error(`${this._shortName(ent)}: ${a.message || a.meldung || t.rejected}`); }
         } else {
           for (const d of days) {
             const fhem = programm[d].map((s, i, a) => (i < a.length - 1 ? `${s.temp},${s.until}` : `${s.temp}`)).join(",");
+            posted([d]);
             await this._hass.callService("text", "set_value", { entity_id: `text.max_${rf.toLowerCase()}_week_profile_${d}`, value: fhem });
           }
         }
@@ -1889,7 +1985,7 @@ class MaxWeekProfileCard extends HTMLElement {
       clearTimeout(this._sentTimer);
       this._sentTimer = setTimeout(() => this._render(), 15000);   // detect "not sent (unchanged)"
       const all = [...new Set(Object.values(per).flat())].sort((a, b) => DAYS.indexOf(a) - DAYS.indexOf(b));
-      this._say(t.sent(all.map((d) => dayS(d)).join(" "), plan.length));
+      this._say(t.sent(all.map((d) => t.days[d]).join(" "), plan.length));
       this._render();
     } catch (e) {
       this._busy = false;

@@ -4,7 +4,7 @@ import { describe, test } from "node:test";
 import { DAYS, loadCard, plain, week } from "./card.mjs";
 
 const page = loadCard();
-const { parseDay, parseProgramme, normalize, toMin, toHHMM, fmtT, setLang, esc } = page;
+const { parseDay, parseProgramme, normalize, toMin, toHHMM, fmtT, textsOf, esc } = page;
 
 describe("reading the attribute programme", () => {
   test("temperature/until pairs become temperature/end in minutes", () => {
@@ -58,8 +58,9 @@ describe("times, temperatures, text", () => {
     assert.equal(toHHMM(65), "01:05");
   });
   test("temperatures use the decimal sign of the language", () => {
-    setLang("de"); assert.deepEqual([fmtT(21), fmtT(21.5)], ["21", "21,5"]);
-    setLang("en"); assert.deepEqual([fmtT(21), fmtT(21.5)], ["21", "21.5"]);
+    const both = (lang) => [21, 21.5].map((v) => fmtT(v, textsOf(lang)));
+    assert.deepEqual(both("de"), ["21", "21,5"]);
+    assert.deepEqual(both("en"), ["21", "21.5"]);
   });
   test("text from the configuration is escaped", () => assert.equal(esc(`<b title="x">'&`), "&lt;b title=&quot;x&quot;&gt;&#39;&amp;"));
 });

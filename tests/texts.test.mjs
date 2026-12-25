@@ -29,7 +29,7 @@ describe("texts", () => {
     });
   }
   test("every text used in the code exists", () => {
-    const used = new Set([...source.matchAll(/(?<![\w.])(?:T\(\)|L_|t)\.([a-zA-Z]+)/g)].map((m) => m[1]));
+    const used = new Set([...source.matchAll(/(?<![\w.])(?:this\._t|L_|t)\.([a-zA-Z]+)/g)].map((m) => m[1]));
     // `t` is also the temperature of a section and a Date; these names are not texts
     for (const other of ["toFixed", "getMonth", "getDate", "getHours", "getMinutes", "getSeconds"]) used.delete(other);
     assert.ok(used.size > 60, `${used.size} texts found`);

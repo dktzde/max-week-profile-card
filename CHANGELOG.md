@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.12.1
+<sub>2026-12-25</sub>
+
+- A day the thermostat did not acknowledge is a draft again, so "Send" works as the card says ("send again"). Before, its values were lost.
+- Unsent changes are kept per day: if another day is changed elsewhere, the card takes it over instead of sending the old values back. The same for the wish curve, also when the thermostat or `wish_entity` is unavailable for a while.
+- A day put back to its old value right after "Send" stays a draft, even if the thermostat reports the change afterwards.
+- "Calculate setpoints" also works for a thermostat without a week programme.
+- All thermostats of a room get the programme shown when "Send" was pressed, even if something changes while sending.
+- A day missing in the programme: "+ Section" creates it (the whole day at the temperature of the start programme), and the group dialog no longer offers it as a source. Before, it could empty the whole group and send empty programmes.
+- Error messages and thermostat names are always shown as text (they could be read as HTML).
+- Several cards on one page can use a different `language`.
+
 ## 0.12.0
 <sub>2026-12-22</sub>
 
