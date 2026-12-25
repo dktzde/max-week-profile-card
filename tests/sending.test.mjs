@@ -217,6 +217,13 @@ describe("acknowledgement", () => {
       assert.ok(!ui.sendable());
     }
   });
+  test("acknowledged and removed in the same update: no draft either", async () => {
+    const ui = await sent();
+    report(ui, "pending");
+    report(ui, "acknowledged", NOW + 5000, without("wednesday"));
+    assert.equal(ui.draft("wednesday"), "");
+    assert.ok(!ui.sendable());
+  });
   test("an acknowledgement from before sending does not count", async () => {
     const old = { wednesday: { state: "acknowledged", at: isoAt(NOW - 60000) } };
     const ui = await sent({ attributes: { programme_status: old } });

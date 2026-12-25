@@ -986,9 +986,10 @@ class MaxWeekProfileCard extends HTMLElement {
     for (const [d, w] of Object.entries(this._wait)) {
       const s = (a.programme_status || {})[d];
       const same = !!now[d] && dayKey(now[d]) === dayKey(w.day);
-      if (same && !(s && s.state === "acknowledged" && s.at !== w.at)) { w.seen = true; continue; }
+      const acked = !!s && s.state === "acknowledged" && s.at !== w.at;
+      if (same && !acked) { w.seen = true; continue; }
       if (!same && !w.seen) continue;   // still the state before the day was sent
-      if (!now[d]) back[d] = w.day;
+      if (!now[d] && !acked) back[d] = w.day;
       delete this._wait[d];             // acknowledged, removed or changed elsewhere
     }
     return back;
