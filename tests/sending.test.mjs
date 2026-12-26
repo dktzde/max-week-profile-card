@@ -140,11 +140,35 @@ describe("acknowledgement", () => {
     assert.equal(ui.text(".ack-bad"), "✗ Wed not acknowledged – send again");
   });
   test("an old confirmation does not count; without a new one the day was not sent", async () => {
-    const ui = await sent();
-    report(ui, "acknowledged", NOW - 60000);
+    // the clock of the device may be behind (the old confirmation seems to be in the future)
+    for (const at of [NOW - 60000, NOW + 60000]) {
+      const ui = mount();
+      report(ui, "acknowledged", at, week());
+      ui.day("wednesday"); ui.enter(1, "t", "22"); await ui.send();
+      assert.equal(ui.text(".ack"), "Acknowledgement: ⏳ Wed waiting");
+      ui.page.clock.tick(16000);
+      assert.equal(ui.text(".ack"), "Acknowledgement: Wed not sent (unchanged)");
+    }
+  });
+  test("a confirmation counts even if the clock of the device is ahead of Home Assistant", async () => {
+    const ui = mount();
+    report(ui, "acknowledged", NOW - 90000, week());
+    ui.day("wednesday"); ui.enter(1, "t", "22"); await ui.send();
+    report(ui, "pending", NOW - 60000);
     assert.equal(ui.text(".ack"), "Acknowledgement: ⏳ Wed waiting");
+    report(ui, "acknowledged", NOW - 58000);
+    assert.match(ui.text(".ack"), /^Thermostat has confirmed: ✓ Wed \d/);
     ui.page.clock.tick(16000);
-    assert.equal(ui.text(".ack"), "Acknowledgement: Wed not sent (unchanged)");
+    assert.match(ui.text(".ack"), /^Thermostat has confirmed: ✓ Wed \d/);
+  });
+  test("a confirmation that arrives while the script is still running counts", async () => {
+    let done;
+    const ui = mount({ config: { send_script: "script.test_send" }, onCall: () => new Promise((r) => { done = r; }) });
+    ui.day("wednesday"); ui.enter(1, "t", "22"); await ui.send();
+    report(ui, "acknowledged", NOW + 2000);
+    ui.page.clock.tick(10000);
+    done({ response: { ok: true } }); await settle();
+    assert.match(ui.text(".ack"), /^Thermostat has confirmed: ✓ Wed \d/);
   });
   test("the next change removes the acknowledgement", async () => {
     const ui = await sent();
