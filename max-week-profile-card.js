@@ -27,7 +27,7 @@
  * Options: see README.md.
  */
 
-const VERSION = "0.12.1";
+const VERSION = "0.12.2";
 // escape text from the configuration, scripts and entities before it goes into innerHTML
 const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
@@ -1802,13 +1802,16 @@ class MaxWeekProfileCard extends HTMLElement {
     const ents = Object.keys(per);
     const stat = (e) => { const st = this._hass && this._hass.states[e]; return st && st.attributes.programme_status; };
     if (!ents.some((e) => stat(e))) return "";   // max2mqtt < 1.6.2: no acknowledgement available
-    const old = Date.now() - this._sent.at > 15000;
     const days = [...new Set(Object.values(per).flat())].sort((a, b) => DAYS.indexOf(a) - DAYS.indexOf(b));
     const multi = ents.length > 1;
     let allOk = true;
     const items = days.map((d) => {
       const tgt = ents.filter((e) => per[e].includes(d));
-      const res = tgt.map((e) => { const x = (stat(e) || {})[d]; return { e, x: x && Date.parse(x.at) >= this._sent.at ? x : null }; });
+      // new = different from the status before sending. Not compared with the time of this device: its clock may differ from Home Assistant's
+      const res = tgt.map((e) => {
+        const x = (stat(e) || {})[d], b = this._sent.before[e][d] || {};
+        return { e, x: x && (x.at !== b.at || x.state !== b.state) ? x : null };
+      });
       const ok = res.filter((r) => r.x && r.x.state === "acknowledged");
       const bad = res.filter((r) => r.x && r.x.state === "not_acknowledged");
       const none = res.filter((r) => !r.x);
@@ -1818,7 +1821,7 @@ class MaxWeekProfileCard extends HTMLElement {
         const tm = this._timeStr(new Date(Math.max(...ok.map((r) => Date.parse(r.x.at)))));
         return `<span class="ack-ok">✓ ${t.days[d]}${multi ? ` ${ok.length}/${res.length}` : ""} ${tm}</span>`;
       }
-      if (old && none.length === res.length) return `<span class="ack-n">${t.ackNone(t.days[d])}</span>`;
+      if (this._sent.late && none.length === res.length) return `<span class="ack-n">${t.ackNone(t.days[d])}</span>`;
       return `<span class="ack-w">⏳ ${t.days[d]}${multi ? ` ${ok.length}/${res.length}` : t.waiting}</span>`;
     });
     return `<div class="ack">${allOk ? t.confirmed(multi) : t.ackHead}${items.join(" ")}</div>`;
@@ -1956,11 +1959,12 @@ class MaxWeekProfileCard extends HTMLElement {
     this._busy = true;
     this._say(t.sending); this._render();   // redraw: Send and Discard are locked while sending
     try {
-      const per = {};
+      const per = {}, before = {};
       for (const [ent, days] of plan) {
         const st = this._hass.states[ent];
         const rf = st && st.attributes.device_rf_address ? String(st.attributes.device_rf_address).toUpperCase() : null;
         if (!rf) throw new Error(t.rfUnknownOf(ent));
+        before[ent] = st.attributes.programme_status || {};
         const programm = {};
         for (const d of days) programm[d] = normalize(target[d]).map((s) => ({ temp: s.t, until: toHHMM(s.e) }));
         const w = ent === this._config.entity ? "dev" : ent;
@@ -1981,9 +1985,9 @@ class MaxWeekProfileCard extends HTMLElement {
         per[ent] = days;
       }
       this._busy = false;
-      this._sent = { at: Date.now() - 3000, per };
+      const sent = this._sent = { per, before, late: false };
       clearTimeout(this._sentTimer);
-      this._sentTimer = setTimeout(() => this._render(), 15000);   // detect "not sent (unchanged)"
+      this._sentTimer = setTimeout(() => { sent.late = true; this._render(); }, 15000);   // detect "not sent (unchanged)"
       const all = [...new Set(Object.values(per).flat())].sort((a, b) => DAYS.indexOf(a) - DAYS.indexOf(b));
       this._say(t.sent(all.map((d) => t.days[d]).join(" "), plan.length));
       this._render();

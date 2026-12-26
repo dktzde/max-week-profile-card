@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.12.2
+<sub>2026-12-26</sub>
+
+- The acknowledgement no longer depends on the clock of the phone or PC. If that clock was a few seconds ahead of Home Assistant, the card showed "not sent (unchanged)" although the thermostat had confirmed the programme.
+
 ## 0.12.1
 <sub>2026-12-25</sub>
 
